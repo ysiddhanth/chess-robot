@@ -1,0 +1,80 @@
+# Robot cell parameters: UR5e Denavit-Hartenberg parameters, arm mounting poses, and the chess board
+# with the starting position of all 32 pieces (the last two sections are further down).
+#
+# UR5e Denavit-Hartenberg parameters (nominal, i.e. not calibrated to one particular robot).
+#
+# Source: Universal Robots, "DH Parameters for calculations of kinematics and dynamics"
+#   https://www.universal-robots.com/articles/ur/application-installation/dh-parameters-for-calculations-of-kinematics-and-dynamics/
+#   (UR5e/UR7e table, retrieved 2026-10-27). The same numbers are in ur_description's
+#   config/ur5e/default_kinematics.yaml, which chess_robot.urdf was generated from.
+#
+# Convention: standard (distal) DH, as used by Universal Robots:
+#   T_{i-1,i} = Rz(theta_i) * Tz(d_i) * Tx(a_i) * Rx(alpha_i),   theta_i = joint angle + theta_offset
+#   T_base_flange = T_01 * T_12 * T_23 * T_34 * T_45 * T_56
+# Both arms in chess_robot.urdf use these values; the URDF joint angles equal theta (theta_offset = 0).
+# The URDF's base_link is the DH base frame turned 180 deg about z (UR ROS convention).
+#
+# Units: metres and radians.
+
+robot: UR5e
+convention: standard_dh
+
+joints:                      # URDF joint name = <white_|black_> + name + "_joint"
+  - {name: shoulder_pan,  a:  0.0,     d: 0.1625, alpha:  1.5707963267948966, theta_offset: 0.0}
+  - {name: shoulder_lift, a: -0.425,   d: 0.0,    alpha:  0.0,                theta_offset: 0.0}
+  - {name: elbow,         a: -0.3922,  d: 0.0,    alpha:  0.0,                theta_offset: 0.0}
+  - {name: wrist_1,       a:  0.0,     d: 0.1333, alpha:  1.5707963267948966, theta_offset: 0.0}
+  - {name: wrist_2,       a:  0.0,     d: 0.0997, alpha: -1.5707963267948966, theta_offset: 0.0}
+  - {name: wrist_3,       a:  0.0,     d: 0.0996, alpha:  0.0,                theta_offset: 0.0}
+
+# Where each arm base sits in the world frame (table top is z = 0.75 m).
+mounting:
+  white_: {xyz: [-0.47, 0.0, 0.75], yaw:  0.0}
+  black_: {xyz: [ 0.47, 0.0, 0.75], yaw:  3.141592653589793}
+
+# ---------------------------------------------------------------------------------------------
+# Chess board and the starting position of all 32 pieces (world frame, metres).
+# Generated from chess_robot.urdf; the pieces are the 'floating' joints there (free bodies in MuJoCo).
+# Square (file a-h, rank 1-8) -> centre:  x = (rank - 4.5) * square_size,  y = (3.5 - file_index) * square_size
+#   so rank 1 / white is at -x, rank 8 / black at +x, the a-file is at +y and the h-file at -y; a1 is a dark square.
+# 'xyz' is the origin of the piece body = the centre of its base, standing on the board.
+# ---------------------------------------------------------------------------------------------
+chess_board:
+  center_xyz: [0.0, 0.0, 0.765]     # centre of the playing surface (top face of the squares)
+  square_size: 0.05
+  playing_area: 0.40                # 8 x 8 squares
+  frame_outer_size: 0.45
+
+chess_pieces:                        # white first, then black; ordered from each player's back rank
+  - {name: white_rook_a1, color: white, type: rook, square: a1, xyz: [-0.175, 0.175, 0.7655]}
+  - {name: white_knight_b1, color: white, type: knight, square: b1, xyz: [-0.175, 0.125, 0.7655]}
+  - {name: white_bishop_c1, color: white, type: bishop, square: c1, xyz: [-0.175, 0.075, 0.7655]}
+  - {name: white_queen_d1, color: white, type: queen, square: d1, xyz: [-0.175, 0.025, 0.7655]}
+  - {name: white_king_e1, color: white, type: king, square: e1, xyz: [-0.175, -0.025, 0.7655]}
+  - {name: white_bishop_f1, color: white, type: bishop, square: f1, xyz: [-0.175, -0.075, 0.7655]}
+  - {name: white_knight_g1, color: white, type: knight, square: g1, xyz: [-0.175, -0.125, 0.7655]}
+  - {name: white_rook_h1, color: white, type: rook, square: h1, xyz: [-0.175, -0.175, 0.7655]}
+  - {name: white_pawn_a2, color: white, type: pawn, square: a2, xyz: [-0.125, 0.175, 0.7655]}
+  - {name: white_pawn_b2, color: white, type: pawn, square: b2, xyz: [-0.125, 0.125, 0.7655]}
+  - {name: white_pawn_c2, color: white, type: pawn, square: c2, xyz: [-0.125, 0.075, 0.7655]}
+  - {name: white_pawn_d2, color: white, type: pawn, square: d2, xyz: [-0.125, 0.025, 0.7655]}
+  - {name: white_pawn_e2, color: white, type: pawn, square: e2, xyz: [-0.125, -0.025, 0.7655]}
+  - {name: white_pawn_f2, color: white, type: pawn, square: f2, xyz: [-0.125, -0.075, 0.7655]}
+  - {name: white_pawn_g2, color: white, type: pawn, square: g2, xyz: [-0.125, -0.125, 0.7655]}
+  - {name: white_pawn_h2, color: white, type: pawn, square: h2, xyz: [-0.125, -0.175, 0.7655]}
+  - {name: black_rook_a8, color: black, type: rook, square: a8, xyz: [0.175, 0.175, 0.7655]}
+  - {name: black_knight_b8, color: black, type: knight, square: b8, xyz: [0.175, 0.125, 0.7655]}
+  - {name: black_bishop_c8, color: black, type: bishop, square: c8, xyz: [0.175, 0.075, 0.7655]}
+  - {name: black_queen_d8, color: black, type: queen, square: d8, xyz: [0.175, 0.025, 0.7655]}
+  - {name: black_king_e8, color: black, type: king, square: e8, xyz: [0.175, -0.025, 0.7655]}
+  - {name: black_bishop_f8, color: black, type: bishop, square: f8, xyz: [0.175, -0.075, 0.7655]}
+  - {name: black_knight_g8, color: black, type: knight, square: g8, xyz: [0.175, -0.125, 0.7655]}
+  - {name: black_rook_h8, color: black, type: rook, square: h8, xyz: [0.175, -0.175, 0.7655]}
+  - {name: black_pawn_a7, color: black, type: pawn, square: a7, xyz: [0.125, 0.175, 0.7655]}
+  - {name: black_pawn_b7, color: black, type: pawn, square: b7, xyz: [0.125, 0.125, 0.7655]}
+  - {name: black_pawn_c7, color: black, type: pawn, square: c7, xyz: [0.125, 0.075, 0.7655]}
+  - {name: black_pawn_d7, color: black, type: pawn, square: d7, xyz: [0.125, 0.025, 0.7655]}
+  - {name: black_pawn_e7, color: black, type: pawn, square: e7, xyz: [0.125, -0.025, 0.7655]}
+  - {name: black_pawn_f7, color: black, type: pawn, square: f7, xyz: [0.125, -0.075, 0.7655]}
+  - {name: black_pawn_g7, color: black, type: pawn, square: g7, xyz: [0.125, -0.125, 0.7655]}
+  - {name: black_pawn_h7, color: black, type: pawn, square: h7, xyz: [0.125, -0.175, 0.7655]}
