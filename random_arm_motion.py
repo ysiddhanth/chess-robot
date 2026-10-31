@@ -22,7 +22,8 @@ HOME = np.array([0.0, -2.35, 1.90, -1.1208, -1.5708, 0.0])   # safe pose: grippe
 VMAX = 0.05      # max random joint speed [rad/s]
 MAX_DEV = 0.15   # how far a joint may drift from HOME [rad]
 PERIOD = 0.7     # seconds between new random speeds
-GRIP_FRICTION = [10.0, 0.02, 0.001]    # sliding, torsional, rolling friction of the finger and piece surfaces (default: 1, 0.005, 0.0001)
+GRIP_FRICTION = [1.0, 0.02, 0.001]    # sliding, torsional, rolling friction of the finger and piece surfaces (default: 1, 0.005, 0.0001)
+GRIP_SOLREF = [0.005, 1]              # contact stiffness [time constant, damping ratio] of the finger and piece surfaces: stiffer than the default [0.02, 1], so a light piece cannot sway in the grip
 PIECES = ("pawn", "rook", "knight", "bishop", "queen", "king")
 # link pairs whose meshes overlap by design (so contacts between them are ignored)
 OVERLAPS = [("base_link_inertia", "shoulder_link"), ("wrist_3_link", "robotiq_85_base_link"),
@@ -32,12 +33,13 @@ OVERLAPS = [("base_link_inertia", "shoulder_link"), ("wrist_3_link", "robotiq_85
 
 def load(grippers=False):
     spec = mujoco.MjSpec.from_file(URDF)
+    spec.option.cone, spec.option.impratio = mujoco.mjtCone.mjCONE_ELLIPTIC, 10
     for g in spec.geoms:                          # show the visual geoms, hide the collision ones
         if g.contype or g.conaffinity:
             g.group = 3
             name = g.parent.name
             if ("robotiq_85_" in name and "finger" in name) or name.split("_")[1:2] in [[p] for p in PIECES]:
-                g.condim, g.friction[:] = 4, GRIP_FRICTION    # a contact uses the larger friction of its two geoms
+                g.condim, g.friction[:], g.solref[:] = 4, GRIP_FRICTION, GRIP_SOLREF    # a contact uses the larger friction of its two geoms
     for arm in ARMS:
         for b in spec.bodies:
             if b.name.startswith(arm) and "link" in b.name:    # arm + gripper links, not the chess pieces

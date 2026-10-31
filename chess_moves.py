@@ -26,14 +26,21 @@ import mujoco.viewer
 import numpy as np
 
 import kinematics as kin
-from move_to_pose import reached, vertical_controller
+from move_to_pose import reached, controller, vertical_controller
 from random_arm_motion import ARMS, HOME, JOINTS, PIECES, load, park
 
 BOARD_CENTER = np.array([0.0, 0.0, 0.765])    # centre of the playing surface (top face of the squares) [m]
 BOARD_SCALE = 1.4                             # board and pieces are the original 5 cm-square size times this (see chess_robot.urdf)
 SQUARE_SIZE = 0.05 * BOARD_SCALE              # [m]
 PIECE_HEIGHT = {name: h * BOARD_SCALE for name, h in             # base to top of each piece [m], from the meshes
-                {"pawn": 0.0516, "rook": 0.0588, "knight": 0.0708, "bishop": 0.0708, "queen": 0.0816, "king": 0.0936}.items()}
+                {
+                    "pawn": 0.0516 - 0.025,
+                    "rook": 0.0588 - 0.025,
+                    "knight": 0.0708 - 0.035,
+                    "bishop": 0.0708 - 0.025,
+                    "queen": 0.0816 - 0.025,
+                    "king": 0.0936 - 0.025
+                }.items()}
 TABLE_Z = 0.75                                # table top surface [m]
 ARM_X = {"white": -0.47, "black": 0.47}       # arm base positions [m]
 SLOTS = 16                                    # storage slots per arm, in a 4 x 4 grid
@@ -41,9 +48,10 @@ SLOT_FIRST_X = 0.40        # |x| of the slot column nearest the board (the board
 SLOT_PITCH_X = 0.08        # wider than the squares: the open fingers spread along x and must not touch the neighbours
 SLOT_FIRST_Y = 0.24        # |y| of the first slot row
 SLOT_PITCH_Y = 0.06
-GRASP_DEPTH = 0.025 * BOARD_SCALE          # how far below the top of the piece the TCP goes when grasping [m]
+GRASP_DEPTH = 0 * 0.025 * BOARD_SCALE          # how far below the top of the piece the TCP goes when grasping [m]
 PLACE_MARGIN = 0.03        # the piece is let go this far above its surface instead of being pressed onto it [m]
 CLEARANCE = 0.08           # height of the TCP above the tallest piece while travelling [m]
+GRIPPER_YAW = np.pi / 2    # gripper turn used for every move: the fingers open along y
 GRIPPER_DOWN = [0, 1, 0, 0]     # TCP orientation quaternion [w, x, y, z]: gripper pointing down, fingers opening along world x
 
 
@@ -106,22 +114,20 @@ def move_piece(robot, start, dest, piece):
     # Fingers along the direction of travel: the piece is held at its front and back, so it cannot swing while the arm moves.
     # A turn by 180 deg is the same grip, so use the smaller turn.
     travel = dst[:2] - src[:2]
-    yaw = np.arctan2(travel[1], travel[0]) if np.linalg.norm(travel) > 1e-6 else 0.0
-    yaw = (yaw + np.pi / 2) % np.pi - np.pi / 2
-    go = lambda xy, z, yaw: robot.move_to(above(xy, z), yaw)
+    go = lambda xy, z: robot.move_to(above(xy, z), GRIPPER_YAW)
 
     robot.set_gripper(False)
-    go(src, travel_z, np.pi / 2)                          # a) above the start square, gripper turned along the move
-    go(src, src_grasp_z, np.pi / 2)                       # b) down to just below the top of the piece
+    go(src, travel_z)                          # a) above the start square, gripper turned along the move
+    go(src, src_grasp_z)                       # b) down to just below the top of the piece
     robot.set_gripper(True)                    # c) grab it
-    go(src, travel_z, np.pi / 2)                          # d) up ...
-    go(src, travel_z, yaw)                          # d) up ...
-    go(dst, travel_z, yaw)                          #    ... and across to the destination
-    go(dst, dst_grasp_z, yaw)                       # e) down, until the piece stands on the board
+    go(src, travel_z)                          # d) up ...
+    go(dst, travel_z)                          #    ... and across to the destination
+    go(dst, dst_grasp_z)                       # e) down, until the piece stands on the board
     robot.set_gripper(False)                   # f) let go ...
-    go(dst, travel_z, yaw)                          #    ... and back up
-    robot.go_home()                            # g) return to the initial pose
+    go(dst, travel_z)                          #    ... and back up
 
+def finish_move(robot):
+    robot.go_home()
 
 class DryRun:
     """Stand-in robot that only prints what it is asked to do."""
@@ -140,7 +146,7 @@ class MujocoRobot:
     """One arm of the simulated cell, driven in real time in the passive viewer."""
     GRIPPER_FULL = 0.77        # left knuckle angle [rad] with the gripper fully closed (joint limit)
     CLOSE_SPEED = 0.5         # how fast the commanded knuckle angle ramps up when closing [rad/s]
-    GRIP_FORCE = 6.0          # close until each finger presses on the piece with at least this force [N]
+    GRIP_FORCE = 15.0          # close until each finger presses on the piece with at least this force [N]
     GRIPPER_TIME = 1.5        # time allowed for the gripper to open [s]
     MOVE_TIMEOUT = 20.0       # [s]
 
@@ -190,6 +196,7 @@ class MujocoRobot:
             if finger and piece:
                 mujoco.mj_contactForce(self.m, self.d, i, f6)
                 forces["left" if "left" in finger[0] else "right"] += f6[0]
+        print(forces)
         return forces
 
     def set_gripper(self, closed):
@@ -227,7 +234,8 @@ def main():
     with mujoco.viewer.launch_passive(m, d) as viewer:
         robot = MujocoRobot(m, d, viewer, arm)
         print(f"{arm} arm: {position_name(start)} -> {position_name(dest)} ({piece})")
-        # move_piece(robot, start, dest, piece)
+        move_piece(robot, start, dest, piece)
+        finish_move(robot)
         print("done")
         while viewer.is_running():
             robot.step()
@@ -240,13 +248,26 @@ def main2():
     with mujoco.viewer.launch_passive(m, d) as viewer:
         white = MujocoRobot(m, d, viewer, 'white')
         black = MujocoRobot(m, d, viewer, 'black')
+
+        move_piece(white, Board(0, 0), Board(0, 0), 'rook')
+        move_piece(white, Board(1, 0), Board(1, 0), 'knight')
+        move_piece(white, Board(2, 0), Board(2, 0), 'bishop')
+        move_piece(white, Board(3, 0), Board(3, 0), 'king')
+        move_piece(white, Board(4, 0), Board(4, 0), 'queen')
+        finish_move(white)
+
         move_piece(white, Board(4, 1), Board(4, 3), 'pawn')
+        finish_move(white)
         move_piece(black, Board(1, 7), Board(2, 5), 'knight')
+        finish_move(black)
         move_piece(white, Board(4, 3), Board(4, 4), 'pawn')
+        finish_move(white)
         move_piece(black, Board(4, 4), Table('black', 0), 'pawn')
         move_piece(black, Board(2, 5), Board(4, 4), 'knight')
+        finish_move(black)
         while viewer.is_running():
-            d.step()
+            white.step()
+            black.step()
 
 
 if __name__ == "__main__":
