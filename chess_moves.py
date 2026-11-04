@@ -249,12 +249,15 @@ def main2():
         white = MujocoRobot(m, d, viewer, 'white')
         black = MujocoRobot(m, d, viewer, 'black')
 
+        """
+
         move_piece(white, Board(0, 0), Board(0, 0), 'rook')
         move_piece(white, Board(1, 0), Board(1, 0), 'knight')
         move_piece(white, Board(2, 0), Board(2, 0), 'bishop')
         move_piece(white, Board(3, 0), Board(3, 0), 'king')
         move_piece(white, Board(4, 0), Board(4, 0), 'queen')
         finish_move(white)
+        """
 
         move_piece(white, Board(4, 1), Board(4, 3), 'pawn')
         finish_move(white)
