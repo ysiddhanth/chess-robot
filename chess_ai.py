@@ -77,7 +77,7 @@ ARM_ELO = {
 }
 
 # How long Stockfish may think per move, in seconds.
-THINK_TIME = 0.5
+THINK_TIME = 0.1
 
 
 # ---------------------------------------------------------------------------

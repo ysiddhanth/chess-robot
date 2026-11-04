@@ -147,6 +147,7 @@ def inverse_kinematics(T_goal, arm, q_start, iterations=200, tolerance=1e-5):
             return q, True
         step = damped_pinv(jacobian(q, arm)) @ error
         q += np.clip(step, -0.2, 0.2)        # small steps keep the iteration stable
+    q[abs(q)>(2*np.pi-0.001)] %= 2*np.pi 
     return q, False
 
 
