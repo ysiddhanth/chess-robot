@@ -34,12 +34,12 @@ BOARD_SCALE = 1.4                             # board and pieces are the origina
 SQUARE_SIZE = 0.05 * BOARD_SCALE              # [m]
 PIECE_HEIGHT = {name: h * BOARD_SCALE for name, h in             # base to top of each piece [m], from the meshes
                 {
-                    "pawn": 0.0516 - 0.025,
-                    "rook": 0.0588 - 0.025,
-                    "knight": 0.0708 - 0.035,
-                    "bishop": 0.0708 - 0.025,
-                    "queen": 0.0816 - 0.025,
-                    "king": 0.0936 - 0.025
+                    "pawn": 0.0516 - 0.01,
+                    "rook": 0.0588 - 0.01,
+                    "knight": 0.0708 - 0.01,
+                    "bishop": 0.0708 - 0.01,
+                    "queen": 0.0816 - 0.01,
+                    "king": 0.0936 - 0.01
                 }.items()}
 TABLE_Z = 0.75                                # table top surface [m]
 ARM_X = {"white": -0.47, "black": 0.47}       # arm base positions [m]
@@ -145,7 +145,7 @@ class DryRun:
 class MujocoRobot:
     """One arm of the simulated cell, driven in real time in the passive viewer."""
     GRIPPER_FULL = 0.77        # left knuckle angle [rad] with the gripper fully closed (joint limit)
-    CLOSE_SPEED = 0.5         # how fast the commanded knuckle angle ramps up when closing [rad/s]
+    CLOSE_SPEED = 1.5         # how fast the commanded knuckle angle ramps up when closing [rad/s]
     GRIP_FORCE = 15.0          # close until each finger presses on the piece with at least this force [N]
     GRIPPER_TIME = 1.5        # time allowed for the gripper to open [s]
     MOVE_TIMEOUT = 20.0       # [s]

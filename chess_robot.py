@@ -16,6 +16,7 @@ or Table(arm, slot), one of 16 storage slots beside an arm, where captured piece
 Promotion: the scene has no spare pieces, so a promoted pawn stays on the board as a pawn model. chess_ai knows it
 is a queen (or whatever it became) and plays it as one; only the model shows a pawn.
 """
+import argparse
 import time
 from dataclasses import dataclass
 from typing import Union
@@ -28,6 +29,7 @@ import chess_ai
 import kinematics as kin
 from chess_ai import BLACK_ARM, WHITE_ARM
 from move_to_pose import reached, vertical_controller
+from path_planning import MAX_ACCEL, MAX_SPEED, Obstacle, Space, Trajectory, plan_path
 from random_arm_motion import ARMS, HOME, PIECES, load, park
 
 BOARD_CENTER = np.array([0.0, 0.0, 0.765])    # centre of the playing surface (top face of the squares) [m]
@@ -35,12 +37,12 @@ BOARD_SCALE = 1.4                             # board and pieces are the origina
 SQUARE_SIZE = 0.05 * BOARD_SCALE              # [m]
 PIECE_HEIGHT = {name: h * BOARD_SCALE for name, h in             # base to top of each piece [m], from the meshes
                 {
-                    "pawn": 0.0516 - 0.025,
-                    "rook": 0.0588 - 0.025,
-                    "knight": 0.0708 - 0.035,
-                    "bishop": 0.0708 - 0.025,
-                    "queen": 0.0816 - 0.025,
-                    "king": 0.0936 - 0.025
+                    "pawn": 0.0516 - 0.01,
+                    "rook": 0.0588 - 0.01,
+                    "knight": 0.0708 - 0.01,
+                    "bishop": 0.0708 - 0.01,
+                    "queen": 0.0816 - 0.01,
+                    "king": 0.0936 - 0.01
                 }.items()}
 TABLE_Z = 0.75                                # table top surface [m]
 ARM_X = {WHITE_ARM: -0.47, BLACK_ARM: 0.47}   # arm base positions [m]
@@ -52,6 +54,10 @@ SLOT_PITCH_Y = 0.06
 GRASP_DEPTH = 0.0          # how far below the top of the piece the TCP goes when grasping [m]
 PLACE_MARGIN = 0.03        # the piece is let go this far above its surface instead of being pressed onto it [m]
 CLEARANCE = 0.08           # gap between the bottom of the held piece and the top of the tallest piece while travelling [m]
+PIECE_CLEARANCE = 0.075    # sideways distance the TCP keeps from the centre of a piece it passes at a height where they could touch:
+                           # each piece is an enlarged hitbox, wider than the pieces and the gripper need [m]
+HEIGHT_MARGIN = 0.03       # gap kept between the bottom of the carried piece and the top of a piece it passes over [m]
+MIN_REACH, MAX_REACH = 0.20, 0.80    # horizontal distance from an arm's base that its downward pointing TCP can work at [m]
 GRIPPER_YAW = np.pi / 2    # gripper turn used for every move: the fingers open along y
 GRIPPER_DOWN = [0, 1, 0, 0]     # TCP orientation quaternion [w, x, y, z]: gripper pointing down, fingers opening along world x
 
@@ -107,27 +113,82 @@ def position_name(position):
 
 # ---------------------------------------------------------------- moving one piece
 
-def move_piece(robot, start, dest, piece):
+def obstacles_of(models, stored):
+    """Obstacles for the planner: the pieces standing on the board (models: (file, rank) -> type) and the
+    captured ones in the storage slots (stored: Table -> type). The piece being moved must not be in either."""
+    out = [Obstacle(*position_center(Board(*pos))[:2], BOARD_CENTER[2] + PIECE_HEIGHT[kind]) for pos, kind in models.items()]
+    out += [Obstacle(*position_center(slot)[:2], TABLE_Z + PIECE_HEIGHT[kind]) for slot, kind in stored.items()]
+    return out
+
+
+def reach_check(arm):
+    """xyz -> whether the arm can put a downward pointing TCP there (a ring around its base, and above the table)."""
+    base = np.array([ARM_X[arm.rstrip("_")], 0.0])
+    return lambda p: MIN_REACH <= np.hypot(*(p[:2] - base)) <= MAX_REACH
+
+
+@dataclass
+class PlanConfig:
+    """Settings of the path planning (see path_planning.py); the command line options of this script change them."""
+    max_speed: float = MAX_SPEED            # cruise speed along the paths [m/s]
+    max_accel: float = MAX_ACCEL            # [m/s^2]
+    piece_clearance: float = PIECE_CLEARANCE    # sideways size of the enlarged hitbox around each piece [m]
+    height_margin: float = HEIGHT_MARGIN        # extra height of that hitbox above the piece [m]
+
+
+def make_space(robot, obstacles, drop, config):
+    """The planner's world for a carried piece hanging `drop` below the TCP."""
+    return Space(obstacles, lower=np.array([-0.62, -0.5, BOARD_CENTER[2] + drop + 0.01]),
+                 upper=np.array([0.62, 0.5, travel_height(drop)]),
+                 drop=drop, radius=config.piece_clearance, margin=config.height_margin, reachable=reach_check(robot.arm))
+
+
+def travel_height(drop=0.0):
+    """TCP height at which a gripper with its lowest point `drop` below the TCP clears every piece."""
+    return BOARD_CENTER[2] + max(PIECE_HEIGHT.values()) + drop + CLEARANCE
+
+
+def go_via_travel_height(robot, goal, config, goal_vertical):
+    """Move the empty gripper from where it is to goal on one smooth curve that passes through the travel height: no
+    planning, the curve is just high enough to clear every piece. It starts with a vertical rise if the gripper is down
+    among the pieces. If goal_vertical it ends with a straight descent onto goal (a piece to pick up), otherwise it
+    ends wherever goal is (home)."""
+    now, z = robot.tcp(), travel_height()
+    points, rises = [now], now[2] < z - 0.01
+    if rises:                                           # straight up first: the open fingers are around a piece
+        points += [now + [0, 0, 0.5 * (z - now[2])], [now[0], now[1], z]]
+    if goal_vertical:                                   # across at the travel height, then straight down
+        points += [[goal[0], goal[1], z], [goal[0], goal[1], 0.5 * (z + goal[2])], goal]
+    else:
+        points += [goal]
+    robot.follow(Trajectory(points, config.max_speed, config.max_accel, vertical_start=rises, vertical_end=goal_vertical), GRIPPER_YAW)
+
+
+def move_piece(robot, start, dest, piece, obstacles, config=PlanConfig()):
     """Pick the piece model of type `piece` (e.g. "pawn") up from `start` and put it down on `dest`.
-    Both are a Board or a Table position, so this also moves a captured piece off the board into a slot."""
+    Both are a Board or a Table position, so this also moves a captured piece off the board into a slot.
+    obstacles: the other pieces (see obstacles_of). The carry is one smooth path planned around them (RRT + spline);
+    the way to the piece is a smooth curve through the travel height. The arm is left where it let go of the piece:
+    the next move_piece (or go_home) rises from there without stopping."""
     height = PIECE_HEIGHT[piece]
-    # The held piece hangs (height - GRASP_DEPTH) below the TCP, so lift it that much higher to clear every standing piece.
-    travel_z = BOARD_CENTER[2] + max(PIECE_HEIGHT.values()) + (height - GRASP_DEPTH) + CLEARANCE
-    above = lambda xy, z: np.array([xy[0], xy[1], z])
+    drop = height - GRASP_DEPTH          # the held piece hangs this far below the TCP
     src, dst = position_center(start), position_center(dest)
-    src_grasp_z = src[2] + height - GRASP_DEPTH      # TCP height while holding the piece, standing on its surface
-    dst_grasp_z = dst[2] + height - GRASP_DEPTH + PLACE_MARGIN    # the piece may sit lower in the gripper than planned
-    go = lambda xy, z: robot.move_to(above(xy, z), GRIPPER_YAW)
+    src_grasp = src + [0, 0, drop]                      # TCP height while holding the piece, standing on its surface
+    dst_grasp = dst + [0, 0, drop + PLACE_MARGIN]       # the piece may sit lower in the gripper than planned
+    carry = plan_path(src_grasp, dst_grasp, make_space(robot, obstacles, drop, config),
+                      max_speed=config.max_speed, max_accel=config.max_accel)
 
     robot.set_gripper(False)
-    go(src, travel_z)                          # a) above the start square
-    go(src, src_grasp_z)                       # b) down around the top of the piece
-    robot.set_gripper(True)                    # c) grab it
-    go(src, travel_z)                          # d) up ...
-    go(dst, travel_z)                          #    ... and across to the destination
-    go(dst, dst_grasp_z)                       # e) down, until the piece stands on its surface
-    robot.set_gripper(False)                   # f) let go ...
-    go(dst, travel_z)                          #    ... and back up
+    go_via_travel_height(robot, src_grasp, config, goal_vertical=True)    # a) over to the piece and down around it
+    robot.set_gripper(True)                                               # b) grab it
+    robot.follow(carry, GRIPPER_YAW)                                      # c) carry it to the destination, without stopping on the way
+    robot.set_gripper(False)                                              # d) let go
+
+
+def go_home(robot, config=PlanConfig()):
+    """Take the arm back to its home pose: up, then along a smooth curve through the travel height."""
+    go_via_travel_height(robot, robot.home_tcp(), config, goal_vertical=False)
+    robot.go_home()
 
 
 class MujocoRobot:
@@ -153,6 +214,26 @@ class MujocoRobot:
 
     def move_to(self, xyz, yaw=0.0):
         self.move_to_pose(gripper_pose(xyz, yaw))
+
+    def follow(self, trajectory, yaw=0.0):
+        """Move the TCP along a path_planning.Trajectory, without stopping on the way: the TCP target runs along the
+        curve in time and the controller tracks it (with the target's velocity as feedforward)."""
+        start, end = self.d.time, self.d.time + trajectory.duration + self.MOVE_TIMEOUT
+        while self.viewer.is_running() and self.d.time - start < trajectory.duration:
+            if self.d.time > end:
+                raise RuntimeError("could not follow the path")
+            xyz, velocity = trajectory.at(self.d.time - start)
+            q = self.d.qpos[self.qadr[self.ours]]
+            self.d.ctrl[:12] = 0
+            self.d.ctrl[self.ours] = vertical_controller(q, gripper_pose(xyz, yaw), self.arm, velocity)
+            self.step()
+        self.move_to(trajectory.at(trajectory.duration)[0], yaw)       # settle on the end point
+
+    def tcp(self):
+        return kin.forward_kinematics(self.d.qpos[self.qadr[self.ours]], self.arm)[:3, 3]
+
+    def home_tcp(self):
+        return kin.forward_kinematics(HOME, self.arm)[:3, 3]
 
     def go_home(self):
         self.move_to_pose(kin.forward_kinematics(HOME, self.arm))
@@ -222,26 +303,40 @@ def describe(arm, move):
     return text
 
 
-def play(robot, arm, move, models, next_slot):
+def play(robot, arm, move, models, stored, next_slot, config=PlanConfig()):
     """Carry out a chess_ai.Move with the arm `arm`.
     models: (file, rank) -> type of the piece model standing there (a promoted pawn is still a "pawn" model), updated here.
-    next_slot: arm -> its next free storage slot, updated here."""
+    stored: Table -> type of the captured piece in that slot, updated here.
+    next_slot: arm -> its next free storage slot, updated here.
+    config: PlanConfig."""
     if move.captured:                          # clear the captured piece away first (for en passant it is not on to_pos)
         slot = Table(arm, next_slot[arm])
         next_slot[arm] += 1
-        move_piece(robot, Board(*move.captured_pos), slot, models.pop(move.captured_pos))
+        stored[slot] = models.pop(move.captured_pos)
+        move_piece(robot, Board(*move.captured_pos), slot, stored[slot], obstacles_of(models, {k: v for k, v in stored.items() if k != slot}), config)
     model = models.pop(move.from_pos)
-    move_piece(robot, Board(*move.from_pos), Board(*move.to_pos), model)
+    move_piece(robot, Board(*move.from_pos), Board(*move.to_pos), model, obstacles_of(models, stored), config)
     models[move.to_pos] = model
     if move.rook_move:                         # castling: the king has moved, now the rook
         rook_from, rook_to = move.rook_move
         rook = models.pop(rook_from)
-        move_piece(robot, Board(*rook_from), Board(*rook_to), rook)
+        move_piece(robot, Board(*rook_from), Board(*rook_to), rook, obstacles_of(models, stored), config)
         models[rook_to] = rook
-    robot.go_home()
+    go_home(robot, config)
+
+
+def parse_config():
+    parser = argparse.ArgumentParser(description="Two simulated arms play chess, with planned motions.")
+    parser.add_argument("--speed", type=float, default=MAX_SPEED, help="cruise speed on planned paths [m/s] (default %(default)s)")
+    parser.add_argument("--accel", type=float, default=MAX_ACCEL, help="acceleration on planned paths [m/s^2] (default %(default)s)")
+    parser.add_argument("--clearance", type=float, default=PIECE_CLEARANCE, help="sideways distance kept from pieces [m] (default %(default)s)")
+    parser.add_argument("--margin", type=float, default=HEIGHT_MARGIN, help="height kept above pieces [m] (default %(default)s)")
+    args = parser.parse_args()
+    return PlanConfig(args.speed, args.accel, args.clearance, args.margin)
 
 
 def main():
+    config = parse_config()
     m = load(grippers=True)
     d = mujoco.MjData(m)
     joint = m.actuator_trnid[:, 0][:12]
@@ -250,6 +345,7 @@ def main():
     start = chess_ai.starting_pieces()         # the scene (chess_robot.urdf) is set up in the starting position
     chess_ai.set_board(start)
     models = {p.position: p.type for p in start}
+    stored = {}
     next_slot = {WHITE_ARM: 0, BLACK_ARM: 0}
 
     with mujoco.viewer.launch_passive(m, d) as viewer:
@@ -262,7 +358,7 @@ def main():
                     print(f"game over, final position: {chess_ai.get_fen()}")
                     break
                 print(describe(arm, move))
-                play(robots[arm], arm, move, models, next_slot)
+                play(robots[arm], arm, move, models, stored, next_slot, config)
                 arm = BLACK_ARM if arm == WHITE_ARM else WHITE_ARM
         except RuntimeError as e:              # an arm could not reach a target or missed a piece
             print(f"stopped: {e}")

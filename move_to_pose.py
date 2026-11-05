@@ -46,13 +46,16 @@ WRIST_2 = HOME[4]                          # ... together with wrist_2 at -pi/2;
 HOLD_GAIN = 10.0                           # [1/s] how fast an error in those two conditions is removed
 
 
-def vertical_controller(q, T_goal, arm):
+def vertical_controller(q, T_goal, arm, feedforward=None):
     """Like controller(), but the tool is held exactly vertical. The wrist is tied to the arm: wrist_1 moves opposite to
     shoulder_lift + elbow, wrist_2 stays put, and only shoulder_pan, shoulder_lift, elbow and wrist_3 are solved for
     (x, y, z and the turn of the gripper). The measured joint angles correct any drift, so the tool does not tilt even
-    when the joints lag behind their commands. T_goal must point down."""
+    when the joints lag behind their commands. T_goal must point down.
+    feedforward: optional TCP velocity [m/s] of a moving target, added so that the TCP follows it without lagging."""
     error = kin.pose_error(kin.forward_kinematics(q, arm), T_goal)
-    tcp_velocity = np.concatenate([limit(GAIN * error[:3], MAX_LINEAR), limit(GAIN * error[3:], MAX_ANGULAR)])
+    linear = GAIN * error[:3] if feedforward is None else GAIN * error[:3] + feedforward
+    tcp_velocity = np.concatenate([limit(linear, MAX_LINEAR if feedforward is None else 2 * MAX_LINEAR),
+                                   limit(GAIN * error[3:], MAX_ANGULAR)])
     J = kin.jacobian(q, arm)
     J4 = np.column_stack([J[:, 0], J[:, 1] - J[:, 3], J[:, 2] - J[:, 3], J[:, 5]])     # columns for pan, lift, elbow, wrist_3
     pan, lift, elbow, wrist_3 = kin.damped_pinv(J4) @ tcp_velocity
