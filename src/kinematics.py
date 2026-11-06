@@ -11,11 +11,14 @@ import os
 import numpy as np
 import yaml
 
-YAML = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ur5e_dh_params.yaml")
+YAML = "ur5e_dh_params.yaml"
 with open(YAML) as f:
     PARAMS = yaml.safe_load(f)
 
 DH = [(j["a"], j["d"], j["alpha"], j["theta_offset"]) for j in PARAMS["joints"]]
+ARMS = ("white_", "black_")
+JOINTS = ("shoulder_pan", "shoulder_lift", "elbow", "wrist_1", "wrist_2", "wrist_3")
+HOME = np.array([0.0, -2.35, 1.90, -1.1208, -1.5708, 0.0])   # safe pose: gripper pointing down, behind the board edge
 TOOL_LENGTH = 0.011 + 0.145      # DH flange (= URDF tool0) -> TCP, straight along the flange z axis [m]
 
 
@@ -30,7 +33,6 @@ def translate(x, y, z):
     T = np.eye(4)
     T[:3, 3] = [x, y, z]
     return T
-
 
 def dh_transform(a, d, alpha, theta):
     """Standard DH: Rz(theta) * Tz(d) * Tx(a) * Rx(alpha)."""
@@ -129,8 +131,6 @@ def jacobian(q, arm):
     return J
 
 
-# ---------------------------------------------------------------- inverse kinematics
-
 def damped_pinv(J, damping=0.05):
     """Damped least squares inverse: like the pseudo inverse, but stays finite near singularities."""
     return J.T @ np.linalg.inv(J @ J.T + damping ** 2 * np.eye(J.shape[0]))
@@ -147,12 +147,12 @@ def inverse_kinematics(T_goal, arm, q_start, iterations=200, tolerance=1e-5):
             return q, True
         step = damped_pinv(jacobian(q, arm)) @ error
         q += np.clip(step, -0.2, 0.2)        # small steps keep the iteration stable
+    # Keep joint angles within limit
     q[abs(q)>(2*np.pi-0.001)] %= 2*np.pi 
     return q, False
 
 
 if __name__ == "__main__":
-    HOME = np.array([0.0, -2.35, 1.90, -1.1208, -1.5708, 0.0])
     for arm in PARAMS["mounting"]:
         T_home = forward_kinematics(HOME, arm)
         print(f"{arm} HOME tcp  xyz = {np.round(T_home[:3, 3], 4)}  quat = {np.round(matrix_to_quat(T_home[:3, :3]), 4)}")

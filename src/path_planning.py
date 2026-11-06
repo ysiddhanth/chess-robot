@@ -19,7 +19,7 @@ STEP = 0.04            # RRT extension length [m]
 CHECK_STEP = 0.01      # spacing of collision checks along an edge or the spline [m]
 MAX_ITERATIONS = 3000
 MAX_SPEED = 0.25      # cruise speed along the path [m/s]
-VERTICAL_RUN = 0.05    # length of the straight vertical start and end of a path at a pick or place point [m]
+VERTICAL_RUN = 0.0     # minimum length of the straight vertical start and end of a path at a pick or place point [m]; they are otherwise only as long as needed to clear the neighbouring pieces
 MAX_ACCEL = 0.3        # [m/s^2]
 
 
@@ -176,7 +176,7 @@ def plan_path(start, goal, space, rng=None, attempts=8, check_radius_factor=0.9,
     """Trajectory from start to goal (xyz arrays) that avoids the obstacles in `space`.
     vertical_start / vertical_end: the path leaves start / arrives at goal straight up or down, after rising until the
     carried object is clear of the pieces around it. That is for a pick or place point; turn it off for a free end
-    such as the home pose or wherever the arm happens to be. The vertical part is at least vertical_run long, so the
+    such as the home pose or wherever the arm happens to be. The vertical part is as long as needed to clear the neighbouring pieces (and at least vertical_run, default 0), so the
     fingers go down around a piece (or up away from it) in a straight line. The box of the space grows to include both ends.
     Raises RuntimeError if no path is found."""
     rng = rng or np.random.default_rng()
