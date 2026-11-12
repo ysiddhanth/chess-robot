@@ -62,7 +62,7 @@ class BoardDetector:
     """World points + colours -> list[ObservedPiece]. No MuJoCo in here, so it can be tested on synthetic data."""
 
     def __init__(self, props, cell=0.002, min_height=0.010, min_points=30, base_band=(0.008, 0.020),
-                 knight_anisotropy=1.25, white_brightness=100):
+                 knight_anisotropy=1.5, white_brightness=100):
         self.props = props
         self.cell = cell                              # grid cell used to group points into pieces [m]
         self.min_height = min_height                  # points lower than this above the board are the board [m]
@@ -123,6 +123,7 @@ class BoardDetector:
                 eig = np.maximum(np.linalg.eigvalsh(np.cov(upper.T)), 1e-12)
                 ratio = float(np.sqrt(eig[1] / eig[0]))
             kind = "knight" if ratio > self.knight_anisotropy else "bishop"
+            # print(f"{kind}. Anisotropy={ratio}")
         else:
             kind = min(candidates, key=diffs.get)
 
@@ -191,6 +192,11 @@ class BoardCamera:
             depth = depth + self.rng.normal(0.0, self.noise, depth.shape)
         return depth, rgb
 
+    def image(self):
+        """The current colour image as an (H, W, 3) uint8 array (no depth, so cheaper than render())."""
+        self.renderer.update_scene(self.d, camera=CAMERA)
+        return self.renderer.render()
+
     def pose(self):
         return self.d.cam_xmat[self.cam].reshape(3, 3), self.d.cam_xpos[self.cam].copy()
 
@@ -222,3 +228,40 @@ class BoardCamera:
                         raise RuntimeError(f"board frame point {(x, y)} is outside the image: widen fovy")
                     worst = max(worst, abs(np.median(depth[v - 1:v + 2, u - 1:u + 2]) - z))
         return worst
+
+
+class CameraWindow:
+    """A small window (tkinter, no extra packages) that shows the most recent image of a BoardCamera. Call update()
+    often, e.g. on every viewer sync: it redraws at most every `period` seconds of wall-clock time."""
+
+    def __init__(self, camera, period=0.1, title="top camera"):
+        import tkinter
+        self.camera, self.period, self.last, self.open = camera, period, 0.0, True
+        self.tk = tkinter
+        self.root = tkinter.Tk()
+        self.root.title(title)
+        self.root.protocol("WM_DELETE_WINDOW", self.close)
+        self.label = tkinter.Label(self.root, borderwidth=0)
+        self.label.pack()
+        self.photo = None
+
+    def update(self):
+        import time
+        if not self.open or time.time() - self.last < self.period:
+            return
+        self.last = time.time()
+        try:
+            rgb = self.camera.image()
+            ppm = b"P6 %d %d 255\n" % (rgb.shape[1], rgb.shape[0]) + rgb.tobytes()
+            self.photo = self.tk.PhotoImage(data=ppm, format="PPM")      # keep a reference, or it is garbage collected
+            self.label.configure(image=self.photo)
+            self.root.update()
+        except self.tk.TclError:                                          # window was closed
+            self.open = False
+
+    def close(self):
+        self.open = False
+        try:
+            self.root.destroy()
+        except self.tk.TclError:
+            pass

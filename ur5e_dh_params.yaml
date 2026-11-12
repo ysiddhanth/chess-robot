@@ -29,8 +29,8 @@ joints:                      # URDF joint name = <white_|black_> + name + "_join
 
 # Where each arm base sits in the world frame (table top is z = 0.75 m).
 mounting:
-  white_: {xyz: [-0.47, 0.0, 0.75], yaw:  0.0}
-  black_: {xyz: [ 0.47, 0.0, 0.75], yaw:  3.141592653589793}
+  white_: {xyz: [-0.53, 0.0, 0.75], yaw:  0.0}
+  black_: {xyz: [ 0.53, 0.0, 0.75], yaw:  3.141592653589793}
 
 # ---------------------------------------------------------------------------------------------
 # Chess board and the starting position of all 32 pieces (world frame, metres).

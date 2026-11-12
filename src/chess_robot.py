@@ -19,7 +19,7 @@ PLACE_MARGIN = 0.03        # the piece is let go this far above its surface inst
 CLEARANCE = 0.08           # gap between the bottom of the held piece and the top of the tallest piece at the planner's ceiling [m]
 PIECE_CLEARANCE = 0.069    # sideways distance the TCP keeps from the centre of a piece it passes at a height where they could touch:
                            # each piece is an enlarged hitbox, wider than the pieces and the gripper need [m]
-HEIGHT_MARGIN = 0.03       # gap kept between the bottom of the carried piece and the top of a piece it passes over [m]
+HEIGHT_MARGIN = 0.01       # gap kept between the bottom of the carried piece and the top of a piece it passes over [m]
 
 
 @dataclass
@@ -54,10 +54,7 @@ class ChessRobot(BaseRobot):
         self._arm_geoms = {g for g in range(m.ngeom) if body(g).startswith(self.arm) and "link" in body(g)}
         self._piece_geoms = {g for g in range(m.ngeom) if len(body(g).split("_")) >= 3
                              and body(g).split("_")[0] in ("white", "black") and body(g).split("_")[1] in PIECES}
-        # The fingers open along world x, as base_robot.gripper_pose and the storage slot pitch in chessboard.py assume:
-        # the pieces on the squares beside the grasped one are then met by the narrow side of the fingers, and a knight
-        # (long in x, thin in y) is gripped across its wide face. The black arm faces the other way, hence pi.
-        self.yaw = 0.0 if self.color == "white" else np.pi
+        self.yaw = -np.pi / 2 if self.color == "white" else np.pi / 2    # gripper turn about the vertical, opposite for the two arms
 
     def ceiling(self, drop=0.0):
         """Highest TCP height the planner may use for a gripper with its lowest point `drop` below the TCP:

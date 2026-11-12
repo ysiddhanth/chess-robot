@@ -11,7 +11,7 @@ import mujoco.viewer
 import numpy as np
 
 import kinematics as kin
-from controller import reached, vertical_controller
+from controller import new_controller, reached
 from kinematics import ARMS, HOME, JOINTS
 from path_planning import MAX_ACCEL, MAX_SPEED, Space, plan_path
 
@@ -74,9 +74,12 @@ def load(grippers=False):
     return spec.compile()
 
 
+GRIPPER_START = 0.6     # left knuckle angle [rad] the fingers are parked at (0.8 = closed, 0.5 ~ 35 mm between the pads)
+
 def park(m, d, qadr, dadr, home):
     """Put the arms at HOME, hold them for 2 s, and stop if they are not still and clear of everything."""
     d.qpos[qadr] = home
+    d.ctrl[12:] = GRIPPER_START                       # gripper actuators follow the 12 arm ones
     for _ in range(int(2.0 / m.opt.timestep)):
         d.ctrl[:len(home)] = np.clip(5 * (home - d.qpos[qadr]), -0.5, 0.5)
         mujoco.mj_step(m, d)
@@ -85,7 +88,7 @@ def park(m, d, qadr, dadr, home):
     if touching or np.abs(d.qvel[dadr]).max() > 0.01 or np.abs(d.qpos[qadr] - home).max() > 0.01:
         raise RuntimeError("arms are not in a safe, settled pose")
 
-MIN_REACH, MAX_REACH = 0.20, 0.80    # horizontal distance from an arm's base that its downward pointing TCP can work at [m]
+MIN_REACH, MAX_REACH = 0.20, 0.86    # horizontal distance from an arm's base that its downward pointing TCP can work at [m]
 GRIPPER_DOWN = [0, 1, 0, 0]          # TCP orientation quaternion [w, x, y, z]: gripper pointing down, fingers opening along world x
 
 
@@ -106,8 +109,9 @@ def load_scene():
 
 
 class BaseRobot:
-    GRIPPER_OPEN = 0.3         # commanded left knuckle angle [rad] when "open": 0 = wide open (pads 85 mm apart), 0.8 = closed; 0.3 leaves the pads about 56 mm apart, 0.4 about 45 mm, 0.5 about 35 mm. The widest piece at the height the fingers pass it is the knight (44 mm across), so 0.4 leaves it under a millimetre on each side
-    GRIPPER_FULL = 0.77        # left knuckle angle [rad] with the gripper fully closed (joint limit)
+    GRIPPER_OPEN = 0.6         # commanded left knuckle angle [rad] when "open": 0 = wide open (pads 85 mm apart), 0.8 = closed; 0.3 leaves the pads about 56 mm apart, 0.4 about 45 mm, 0.5 about 35 mm. The widest piece at the height the fingers pass it is the knight (44 mm across), so 0.4 leaves it under a millimetre on each side
+    GRIPPER_FULL = 0.8        # left knuckle angle [rad] with the gripper fully closed (joint limit)
+    SYNC_EVERY = 25            # update the viewer every this many simulation steps (1 = every step, slower)
     CLOSE_SPEED = 0.5          # how fast the commanded knuckle angle ramps up when closing [rad/s]
     GRIP_FORCE = 15.0          # close until each finger presses on the piece with at least this force [N]
     GRIPPER_TIME = 1.5         # time allowed for the gripper to open [s]
@@ -120,13 +124,18 @@ class BaseRobot:
         self.qadr = m.jnt_qposadr[joint][:12]
         self.ours = [i for i in range(12) if m.actuator(i).name.startswith(self.arm)]
         self.gripper = m.actuator(self.arm + "gripper").id
+        self._steps = 0
+        self.on_sync = None        # optional function called after every viewer update (e.g. to redraw the camera window)
+        self.control = new_controller(m.opt.timestep)    # see controller.CONTROLLER
         self.yaw = 0.0         # gripper turn about the vertical used by the motions below
 
     def step(self):
-        start = time.time()
         mujoco.mj_step(self.m, self.d)
-        self.viewer.sync()
-        # time.sleep(max(0.0, self.m.opt.timestep / 5 - (time.time() - start)))
+        self._steps += 1
+        if self._steps % self.SYNC_EVERY == 0:      # redrawing is the slow part: do it only every few steps
+            self.viewer.sync()
+            if self.on_sync:
+                self.on_sync()
 
     def joints(self):
         return self.d.qpos[self.qadr[self.ours]]
@@ -149,6 +158,7 @@ class BaseRobot:
 
     def move_to_pose(self, T_goal):
         end = self.d.time + self.MOVE_TIMEOUT
+        self.control.reset()
         while self.viewer.is_running():
             q = self.joints()
             if reached(q, T_goal, self.arm):
@@ -156,7 +166,7 @@ class BaseRobot:
             if self.d.time > end:
                 raise RuntimeError(f"could not reach {np.round(T_goal[:3, 3], 3)} (out of reach or blocked)")
             self.d.ctrl[:12] = 0                  # the other arm holds still
-            self.d.ctrl[self.ours] = vertical_controller(q, T_goal, self.arm)
+            self.d.ctrl[self.ours] = self.control(q, T_goal, self.arm)
             self.step()
         self.d.ctrl[:12] = 0
 
@@ -164,12 +174,13 @@ class BaseRobot:
         """Move the TCP along a path_planning.Trajectory, without stopping on the way: the TCP target runs along the
         curve in time and the controller tracks it (with the target's velocity as feedforward)."""
         start, end = self.d.time, self.d.time + trajectory.duration + self.MOVE_TIMEOUT
+        self.control.reset()
         while self.viewer.is_running() and self.d.time - start < trajectory.duration:
             if self.d.time > end:
                 raise RuntimeError("could not follow the path")
             xyz, velocity = trajectory.at(self.d.time - start)
             self.d.ctrl[:12] = 0
-            self.d.ctrl[self.ours] = vertical_controller(self.joints(), gripper_pose(xyz, self.yaw), self.arm, velocity)
+            self.d.ctrl[self.ours] = self.control(self.joints(), gripper_pose(xyz, self.yaw), self.arm, velocity)
             self.step()
         self.move_to(trajectory.at(trajectory.duration)[0])       # settle on the end point
 

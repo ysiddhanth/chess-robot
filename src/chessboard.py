@@ -16,7 +16,7 @@ from path_planning import Obstacle
 
 ARMS = (WHITE_ARM, BLACK_ARM)
 
-BOARD_SCALE = 1.4        # board and pieces are the original 5 cm-square size times this (see chess_robot.urdf)
+BOARD_SCALE = 1.6        # board and pieces are the original 5 cm-square size times this (see chess_robot.urdf)
 PIECE_HEIGHT = {name: h * BOARD_SCALE for name, h in         # base to top of each piece [m], from the meshes
                 {
                     "pawn": 0.0516,
@@ -36,8 +36,8 @@ class BoardProps:
     square_size: float = 0.05 * BOARD_SCALE
     piece_height: dict = field(default_factory=lambda: dict(PIECE_HEIGHT))
     slots: int = 16                         # storage slots per arm, in a 4 x 4 grid (an arm captures at most 15 pieces)
-    slots_start: tuple = (0.40, 0.24)       # |x|, |y| of the first slot (x: column nearest the board, the board frame ends at 0.35)
-    slots_pitch: tuple = (0.08, 0.06)       # x pitch is wider than the squares: open fingers spread along x
+    slots_start: tuple = (0.45, 0.24)       # |x|, |y| of the first slot (x: column nearest the board, the board frame ends at 0.36)
+    slots_pitch: tuple = (0.065, 0.65)       # x pitch is wider than the squares: open fingers spread along x
 
     @property
     def top(self):
