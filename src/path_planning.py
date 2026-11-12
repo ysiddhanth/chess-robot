@@ -19,8 +19,9 @@ STEP = 0.04            # RRT extension length [m]
 CHECK_STEP = 0.01      # spacing of collision checks along an edge or the spline [m]
 MAX_ITERATIONS = 3000
 MAX_SPEED = 0.25      # cruise speed along the path [m/s]
-VERTICAL_RUN = 0.0     # minimum length of the straight vertical start and end of a path at a pick or place point [m]; they are otherwise only as long as needed to clear the neighbouring pieces
+VERTICAL_RUN = 0.06    # minimum length of the straight vertical start and end of a path at a pick or place point [m]; they are otherwise only as long as needed to clear the neighbouring pieces. With 0 the open gripper (pads only ~35 mm apart) arrives sideways at an isolated piece, at the height of its head, and pushes it over
 MAX_ACCEL = 0.3        # [m/s^2]
+LIFT_RADIUS_FACTOR = 1.15   # the straight vertical leg at a pick or place point rises clear of every piece within this times the clearance radius (so also of the pieces on the adjacent squares)
 
 
 @dataclass(frozen=True)
@@ -183,7 +184,13 @@ def plan_path(start, goal, space, rng=None, attempts=8, check_radius_factor=0.9,
     start, goal = np.asarray(start, float), np.asarray(goal, float)
     space = replace(space, lower=np.minimum(space.lower, np.minimum(start, goal)),
                     upper=np.maximum(space.upper, np.maximum(start, goal)))
-    lift = lambda p: np.array([p[0], p[1], max(p[2] + vertical_run, space.lower[2], space.clearance_height(p[0], p[1]) + 0.01)])
+    # The vertical leg also clears the pieces on the neighbouring squares (a little further away than `radius`), not only
+    # those inside it: a piece boxed in by neighbours that are just outside `radius` would otherwise have to find its
+    # way out sideways through a gap a fraction of a millimetre wide, which the random search rarely does.
+    def lift(p):
+        # high enough to clear the neighbours (a must), and at least vertical_run above p (a wish: never above the ceiling)
+        needed = max(space.lower[2], space.clearance_height(p[0], p[1], space.radius * LIFT_RADIUS_FACTOR) + 0.01)
+        return np.array([p[0], p[1], max(needed, min(p[2] + vertical_run, space.upper[2]))])
     top_start, top_goal = (lift(start) if vertical_start else start), (lift(goal) if vertical_end else goal)
     for p in (top_start, top_goal):
         if not space.free(p):

@@ -63,6 +63,20 @@ class Move:
     # This holds the rook's (from_pos, to_pos) when the move is a castle.
     rook_move: Optional[tuple] = None
 
+@dataclass(frozen=True)
+class Mismatch:
+    """One square where the camera and the board disagree. expected: (kind, color) or None for an empty square.
+    seen: tuple of (kind, color) the camera reports there (empty tuple: nothing seen; more than one: ambiguous)."""
+    square: tuple
+    expected: Optional[tuple]
+    seen: tuple
+
+    def __str__(self):
+        name = "abcdefgh"[self.square[0]] + str(self.square[1] + 1)
+        show = lambda p: "empty" if not p else f"{p[1]} {p[0]}"
+        return f"{name}: expected {show(self.expected)}, camera sees {', '.join(show(p) for p in self.seen) or 'empty'}"
+
+
 _TYPE_TO_CHESS = {
     "pawn": chess.PAWN,
     "knight": chess.KNIGHT,
@@ -89,7 +103,9 @@ def _to_pos(square: int) -> tuple:
 class Game:
     def __init__(self, board: chess.Board, elo_white: int, elo_black: int, think_time: float):
         self.think_time = think_time
-        self.board = board
+        self.board = board                     # the persistent board: the rules' memory of the game so far
+        self.promoted = set()                  # squares whose piece MODEL is a pawn that has promoted (see _model_kind)
+        self._pending = None                   # (Move, chess.Move) proposed but not committed
 
         white_engine = chess.engine.SimpleEngine.popen_uci(STOCKFISH_PATH)
         white_engine.configure({
@@ -124,9 +140,10 @@ class Game:
     def get_fen(self) -> str:
         return self.board.fen()
 
-    def get_move(self) -> Optional[Move]:
+    def propose_move(self) -> Optional[Move]:
         """
-        Ask Stockfish for this arm's next move
+        Ask Stockfish for this arm's next move WITHOUT playing it on the board. Call commit(move) once the robot has
+        carried it out (and the camera confirmed it).
 
         Returns a Move, or None if the game is over (checkmate, stalemate, or a
         draw by repetition, the 75-move rule or insufficient material).
@@ -135,8 +152,12 @@ class Game:
             return None
 
         engine = self.engines[self.board.turn]
-        m = engine.play(self.board, chess.engine.Limit(time=self.think_time)).move
+        return self.propose(engine.play(self.board, chess.engine.Limit(time=self.think_time)).move)
 
+    def propose(self, m: chess.Move) -> Move:
+        """Describe the chess.Move m (which must be legal now) as a Move and remember it as the pending move."""
+        if m not in self.board.legal_moves:
+            raise ValueError(f"{m} is not legal in {self.board.fen()}")
         captured_pos = None
         if self.board.is_en_passant(m):
             # The taken pawn is beside the start square, in the column it moves to.
@@ -161,8 +182,72 @@ class Game:
             promotion=_CHESS_TO_TYPE[m.promotion] if m.promotion else None,
             rook_move=rook_move,
         )
-        self.board.push(m)
+        self._pending = (move, m)
         return move
+
+    def commit(self, move: Move):
+        """Play the proposed move on the board: this is what updates castling rights, the en passant square, the move
+        counters and the repetition history."""
+        if self._pending is None or self._pending[0] != move:
+            raise ValueError("commit() needs the Move that propose_move() / propose() returned last")
+        _, m = self._pending
+        self._pending = None
+        if move.captured:
+            self.promoted.discard(move.captured_pos)
+        was_promoted = move.from_pos in self.promoted
+        self.promoted.discard(move.from_pos)
+        if move.promotion or was_promoted:             # the model on the board stays a pawn, see _model_kind
+            self.promoted.add(move.to_pos)
+        self.board.push(m)
+
+    def get_move(self) -> Optional[Move]:
+        """propose_move() and commit() in one go (no camera check in between)."""
+        move = self.propose_move()
+        if move is not None:
+            self.commit(move)
+        return move
+
+    # -------------------------------------------------------------- comparing with what the camera sees
+
+    def _model_kind(self, square: int) -> str:
+        """Type of the piece MODEL on a square. A promoted pawn stays a pawn model (the scene has no spare queens),
+        although the rules know it as a queen (or whatever it became)."""
+        if _to_pos(square) in self.promoted:
+            return "pawn"
+        return _CHESS_TO_TYPE[self.board.piece_type_at(square)]
+
+    def diff_with(self, observed: list) -> list:
+        """Squares where the camera disagrees with the board: a list of Mismatch, sorted by square. `observed` is a
+        list of objects with .kind, .color and .square = (file, rank), e.g. vision.ObservedPiece."""
+        expected = {_to_pos(sq): (self._model_kind(sq), _CHESS_TO_COLOR[p.color])
+                    for sq, p in self.board.piece_map().items()}
+        seen = {}
+        for o in observed:
+            seen.setdefault(tuple(o.square), []).append((o.kind, o.color))
+        out = []
+        for square in sorted(expected.keys() | seen.keys()):
+            e, s = expected.get(square), seen.get(square, [])
+            if len(s) != 1 or s[0] != e:
+                out.append(Mismatch(square, e, tuple(s)))
+        return out
+
+    def resync(self, observed: list) -> list:
+        """Trust the camera for where the pieces are: fix the squares that diff_with() reports. The rules state
+        (turn, castling rights, en passant, move counters) is kept. The move history is dropped, because it describes
+        positions that no longer match the board. Returns the mismatches that were fixed (empty list: nothing was
+        changed); squares where the camera itself is ambiguous (two pieces claim one square) are left alone."""
+        fixed = [m for m in self.diff_with(observed) if len(m.seen) <= 1]
+        for mismatch in fixed:
+            square = chess.square(*mismatch.square)
+            if mismatch.seen:
+                kind, color = mismatch.seen[0]
+                self.board.set_piece_at(square, chess.Piece(_TYPE_TO_CHESS[kind], _COLOR_TO_CHESS[color]))
+            else:
+                self.board.remove_piece_at(square)
+            self.promoted.discard(mismatch.square)
+        if fixed:
+            self.board.clear_stack()
+        return fixed
 
     @property
     def turn(self) -> str:
@@ -188,6 +273,11 @@ def starting_pieces() -> list:
         pieces.append(Piece("pawn", "black", (x, 6)))
         pieces.append(Piece(back[x], "black", (x, 7)))
     return pieces
+
+def pieces_from_scan(observed: list) -> list:
+    """Camera observations (objects with .kind, .color, .square) -> the piece list board_from_pieces() takes."""
+    return [Piece(o.kind, o.color, tuple(o.square)) for o in observed]
+
 
 def board_from_pieces(pieces: list[Piece], turn: str) -> chess.Board:
     board = chess.Board(fen=None)  # empty board

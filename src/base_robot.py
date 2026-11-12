@@ -106,6 +106,7 @@ def load_scene():
 
 
 class BaseRobot:
+    GRIPPER_OPEN = 0.3         # commanded left knuckle angle [rad] when "open": 0 = wide open (pads 85 mm apart), 0.8 = closed; 0.3 leaves the pads about 56 mm apart, 0.4 about 45 mm, 0.5 about 35 mm. The widest piece at the height the fingers pass it is the knight (44 mm across), so 0.4 leaves it under a millimetre on each side
     GRIPPER_FULL = 0.77        # left knuckle angle [rad] with the gripper fully closed (joint limit)
     CLOSE_SPEED = 0.5          # how fast the commanded knuckle angle ramps up when closing [rad/s]
     GRIP_FORCE = 15.0          # close until each finger presses on the piece with at least this force [N]
@@ -200,7 +201,7 @@ class BaseRobot:
     def set_gripper(self, closed):
         """Open the gripper, or close until fingers press on the piece with GRIP_FORCE"""
         if not closed:
-            self.d.ctrl[self.gripper] = 0.5
+            self.d.ctrl[self.gripper] = self.GRIPPER_OPEN
             end = self.d.time + self.GRIPPER_TIME
             while self.viewer.is_running() and self.d.time < end:
                 self.step()
