@@ -88,7 +88,8 @@ def main():
     chessboard = Chessboard(game, props)
     if camera:
         chessboard.update_from_scan(first)
-    window = CameraWindow(camera) if camera else None
+    # window = CameraWindow(camera) if camera else None
+    window = None
     mismatch_count = 0
     try:
         with mujoco.viewer.launch_passive(m, d) as viewer:
