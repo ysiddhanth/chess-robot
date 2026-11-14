@@ -1,0 +1,278 @@
+\documentclass[10pt, twocolumn]{article}
+\usepackage[a4paper, margin=10mm, bottom=15mm]{geometry}
+\usepackage{multicol}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{xcolor}
+
+\usepackage[T1]{fontenc}
+\usepackage{libertine}
+\renewcommand{\familydefault}{\sfdefault}
+\usepackage{beramono}
+
+\setlength{\parskip}{3pt}
+\setlength{\parindent}{0pt}
+\sloppy
+
+\newcommand{\todo}[1]{\textcolor{red}{\textbf{[#1]}}}
+
+\title{AI4000: Robotics Project Report \\ Two 6-DOF Arms Playing Chess}
+\author{
+    \begin{tabular}[t]{c c c c}
+        Shiven Bajpai & Shivram S & Siddhanth Yellanki & Adityawardhan Yadava \\
+        AI24BTECH11030 & AI24BTECH11031 & EE24BTECH11059 & ES23BTECH11001
+    \end{tabular}
+}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=0.49\textwidth]{game.png}
+    \caption{Two robot arms playing chess. The white arm is moving a knight to a location on the board. The camera used for locating pieces can be seen above.}
+    \label{fig:game}
+\end{figure}
+
+\section{Abstract}
+
+In this project, our goal is to build a simulation where two 6-DOF arms play chess against each other.
+We use MujoCo to run the simulation, and implement core parts of the logic, including forward and inverse
+kinematics, control and kinematics, path planning, and vision modelling by ourselves. This report
+presents an overview of the problem, and the methods used to solve it.
+
+\section{Problem Formulation}
+
+We desire to have two robot arms playing chess against each other as black and white respectively. The robot arms
+will be located at opposite sides of the chessboard and will have to perform moves by picking up and placing chess pieces.
+Our goal is to play a full game of chess without any dropping of pieces or unwanted collisions.
+Figure \ref{fig:game} provides a visualization of what the environment looks like.
+
+We support several kinds of moves in chess, such as captures, \textit{en passant}, castling, and promotions. We move captured pieces to 
+an area outside the chessboard. The simulation requires solving several subproblesm such as forward and inverse kinematics,
+joint control, path planning, move selection, and piece location using the camera.
+
+\section{Methodology}
+
+\subsection{Arm and Gripper}
+
+We use the UR5e 6-DOF robot manipulator from Universal Robots for our simulation.
+The manipulator has six revolute joints, and the wrist is spherical. At the end of the
+wrist, we attach a Robotiq 2F-85 two-finger gripper that is used to pick up and move
+chess pieces. We use DH parameters provided by Universal Robots for computing the kinematics
+of the arm. These parameters are listed in Table \ref{tab:dh}.
+
+Additionally, we also have joint and velocity limits on each joint, as described in table 2.
+
+\begin{table}[h]
+\centering
+\caption{UR5e DH parameters.}
+\label{tab:dh}
+
+\begin{tabular}{c c c c}
+\toprule
+Joint & $a$ & $d$ & $\alpha$ \\
+\midrule
+1 & 0 & 0.1625 & $\pi/2$ \\
+2 & $-0.425$ & 0 & 0 \\
+3 & $-0.3922$ & 0 & 0 \\
+4 & 0 & 0.1333 & $\pi/2$ \\
+5 & 0 & 0.0997 & $-\pi/2$ \\
+6 & 0 & 0.0996 & 0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\centering
+\caption{UR5e joint limits.}
+\label{tab:limits}
+\begin{tabular}{l c c c}
+\toprule
+Joint & Angle (m) & Speed (m/s) & Effort (Nm) \\
+\midrule
+1 & $\pm 2\pi$ & $\pi$ & 150 \\
+2 & $\pm 2\pi$ & $\pi$ & 150 \\
+3 & $\pm \pi$ & $\pi$ & 150 \\
+4 & $\pm 2\pi$ & $\pi$ & 28 \\
+5 & $\pm 2\pi$ & $\pi$ & 28 \\
+6 & $\pm 2\pi$ & $\pi$ & 28 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Forward Kinematics}
+
+Using the DH parameters, we can construct the transform from frame $i-1$ to frame $i$ as
+
+\begin{align*}
+T_{i}^{i-1} &= R_z(\theta_i)\,T_z(d_i)\,T_x(a_i)\,R_x(\alpha_i)
+\\
+&=\begin{bmatrix}
+c_\theta & -s_\theta c_\alpha & s_\theta s_\alpha & a\,c_\theta\\
+s_\theta & c_\theta c_\alpha & -c_\theta s_\alpha & a\,s_\theta\\
+0 & s_\alpha & c_\alpha & d\\
+0&0&0&1\end{bmatrix},
+\end{align*}
+
+We multiply the transforms in sequence to obtain the tool transform.
+
+\begin{equation}
+T_6^0 = T_1^0\,T_2^1\,T_3^2\,T_4^3\,T_5^4\,T_6^5
+\end{equation}
+
+The Tool Center Point (TCP) of the gripper is located $0.156\ m$ along the $z_6$
+axis from the last link. We compute the tool center point as:
+
+$$
+T_{tcp} = T_6^0 T_z(0.156)
+$$
+
+\subsection{Inverse Kinematics}
+
+Before we can solve the inverse problem, we need the Jacobian of the arm, $J(q) \in \mathbb{R}^{6\times6}$,
+which maps the joint speeds to the linear and angular velocity of the TCP.
+\begin{equation}
+\begin{bmatrix}v\\\omega\end{bmatrix}=J(q)\,\dot q .
+\end{equation}
+
+Since all six joins of the manipulator are revolute, we can compute each column of the Jacobian as
+\begin{equation}
+J_i=\begin{bmatrix} z_{i-1}\times\left(p_{tcp}-p_{i-1}\right)\\ z_{i-1}\end{bmatrix}.
+\end{equation}
+We compute $z_{i-1}$ and $p_{i-1}$ from the frames that we already get while doing the forward kinematics.
+
+Typically, we use the Jacobian inverse, or the Jacobian transpose to compute the inverse kinematics of the manipulator.
+Near a singularity, such as a fully stretched arm, the Jacobian loses rank and its inverse gives
+very large joint speeds. To avoid this, we use the \textbf{damped least squares inverse},
+\begin{equation}
+J^{\dagger}=J^{T}\left(JJ^{T}+\lambda^{2}I\right)^{-1},\qquad\lambda=0.05 .
+\end{equation}
+which stays finite at a singularity in exchange for a small error in the direction of motion. We solve the Jacobian iteratively to get the joint angles. Given a goal pose $T_{goal}$, we start from the current joint angles $q_0 = q$,
+and iteratively update the joint angles according to the equation:
+\begin{equation}
+q_{k+1} = q_k + \operatorname{clip}\left(J^{\dagger}(q)\begin{bmatrix}e_p\\e_r\end{bmatrix},\,\pm0.2\ \text{rad}\right).
+\end{equation}
+
+The iterative update ensures that we do not obtain solutions that are far away from our current joint parameters.
+We iterate until the pose error is below $10^{-5}$. The pose error consists of a positional component $e_p = p_{goal} - p_{current}$
+and a rotational component which measures angle between the the goal axis and the current axis.
+
+\subsection{Feedback Control}
+
+Our controller runs at a frequency of 500 Hz and computes the joint velocites required to reduce pose error.
+On each timestep, it reads the measured joint angles, computes the pose error $e$, and uses it to compute the
+desired TCP velocity $u$. Then, using the damped Jacobian pseudoinverse, it obtains the joint valocities. The
+joint velocities are clamped to the specified limits.
+
+We implemented two different controllers. The first is a propoerional controller:
+\begin{equation}
+u = K_P\,e + \dot p_{ref},\qquad K_P=2\ \text{s}^{-1},
+\end{equation}
+under which the error decays like $e^{-K_P t}$. We add the term $\dot p_{ref}$ to ensure thsat the TCP does not lag behind a moving reference point.
+The second is a PID controller,
+\begin{equation}
+u = K_P\,e + K_I\!\int e\,dt + K_D\,\dot e + \dot p_{ref},
+\end{equation}
+with $K_P=2$, $K_I=0.5$ and $K_D=0.05$. The integral term is clamped to $\pm0.05$ on each axis to avoid windup, and the
+derivative is low-pass filtered.
+
+% \textbf{Keeping the gripper vertical.} The gripper must point straight down to grasp a piece. When shoulder lift, elbow and
+% wrist 1 sum to $-\pi/2$ and wrist 2 is at $-\pi/2$, the tool points down, and wrist 3 only turns the gripper about the vertical.
+% So instead of solving for all six joints, we set
+% \begin{align}
+% \dot q_4 &= -(\dot q_2+\dot q_3) + K_h\left(-\tfrac{\pi}{2}-(q_2+q_3+q_4)\right),\\
+% \dot q_5 &= K_h\left(-\tfrac{\pi}{2}-q_5\right),
+% \end{align}
+% with $K_h=10$~s$^{-1}$, and we solve only for $\dot q_1,\dot q_2,\dot q_3,\dot q_6$ to get the $x$, $y$, $z$ velocity and the turn of the gripper. Substituting the first equation into the
+% Jacobian leaves four columns $\left[J_1,\; J_2-J_4,\; J_3-J_4,\; J_6\right]$, and the solution is
+% $[\dot q_1,\dot q_2,\dot q_3,\dot q_6]^T = J_4^{\dagger}u$. The $K_h$ terms use the measured angles, so they pull the tool back to
+% vertical if the joints lag.
+
+\subsection{Path Planning}
+
+We do path planning in 3D coordinate place. We maintain the gripper in the vertical position at all times to ensure
+that the payload (if any) doesn't fall out. We use a rapidly exploring random tree (RRT) with the RRT-Connect algorithm
+to discover a path from the start point to the goal.
+
+\textit{Obstacles}. We model each piece as a vertical cylinder with a radius of $r = 69$mm, and height equal to the height of the piece.
+The search space is restriced to a cuboidal region above the board. The upper limit of the region is set such that the manipulator
+can always find a path by lifting the piece above all other pieces and then moving horizontally to the desired square.
+
+The planning algorithm has four steps
+
+\begin{enumerate}
+    \item \textbf{Vertical Movement}: We observe that letting the system plan a path from one square on the chessboard to another often leads to 
+    the gripper moving horizontally, knocking over adjacent pieces. We mitigate this by first moving the arm up by 60mm, so that the path will not
+    intersect adjacent pieces.
+    \item \textbf{RRT-Connect}: We grow a tree from each end of the path. In each iteration, the active tree picks a random point in
+    the box and takes a step of 40~mm towards it from the nearest node, if the step is free. The other tree then grows towards the new node
+    until it connects or gets blocked. 
+    \item \textbf{Shortcutting}: To smoothen the path, we pick pairs of points on the path and replace the part in between them with a straight line if
+    the straight line is free.
+    \item \textbf{Trajectory Generation}: We fit a cubic spline to the path. We observe that the spline may intersect obstacles that the straight line did not. If the spline
+    intersects obstacles, then we discard the path and and plan again with new trees.
+\end{enumerate}
+
+The planner gives us a list of points. We fit a cubic spline $x(u)$ through the points. We fix the tangent
+to be vertical at the two ends so that the arm moves along a vertical line. Movement along the spline is done using
+an LSPB speed profile. We provide an acceleration of $a = 0.3$m/s$^2$ to reach a constant velocity of $v = 0.25$m/s.
+
+The position at time $t$, given by $x(u(t))$, is provided to the controller as the reference input.
+
+\subsection{Perception}
+
+To observe the current state of the board (which pieces are on the board, and where), we place a camera above the chessboard. The camera can see colors as well as depth.
+The depth is used to compute the heights of pieces, which are used to figure out what kind of piece (pawn, rook, knight, etc.) is on each square. The percetion pipeline has these steps:
+\begin{enumerate}
+    \item Find the world-frame coordinates of each point in the image using the pinhole camera model.
+    \item Select points that are more than 10mm above the board to be part of a piece.
+    \item Fit a circle to these points to figure out the centre of the piece. The location of the piece is set to the square whose centre is closest to the circle centre.
+    \item Compute the mean brightness of the circle to determine whether a piece is black or white.
+    \item Use the height of the piece to compute the kind of piece it is.
+\end{enumerate}
+
+We observe that knights and bishops have the same height. To distinguish knights from bishops we check the distribution of the points that belong to the piece.
+The top of a bishop is circular, and so the high points will form a circle. In the case of a knight, the top is elongated in one direction.
+
+We take the $(x, y)$ coordinates of points that are part of the piece and compute the covariance matrix. For a bishop, the circular distribution of the points
+means that the eigenvectors of the covariance matrix will be almost equal. But, in the case of a knight, one eigenvector will be larger than the other (around 1.5$\times$).
+Hence we label a piece as a bishop if the ratio of the eigenvalues is less than 1.5, and as a knight otherwise.
+
+The use of a camera for computing the position of a piece also ensures that placement errors do not add up from move to move.
+
+\subsection{Move Selection}
+
+We use the open-source chess engine Stockfish to determine the move to be played on each turn. We run two instances of the engine --- one for white, another for white.
+
+
+\section{Experiment: Choice of Controller}
+
+[TBA]
+
+\section{Conclusions}
+
+We have successfully built a simulation of two UR5e arms playing full chess games. We have successfully implemented
+kinematics, feedback control, move selection, path planning, and vision-based control.
+In doing so we successfully fixed ussses such as slipping, dropping of pieces, and unwanted collisions with pieces on the board.
+
+
+\section{Individual Contributions}
+
+\begin{center}
+\small
+\begin{tabular}{p{1.8cm} p{6cm}}
+\toprule
+Member & Contribution \\
+\midrule
+Shiven Bajpai & Integration of the chess engine. \\
+Shivram S & Path planning and trajectory generation. Pick and place of pieces. \\
+Siddhanth Yellanki & Initial setup. Forward and inverse kinematics. Feedback control. \\
+Adityawardhan Yadava & Integration of camera-based perception. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\end{document}
