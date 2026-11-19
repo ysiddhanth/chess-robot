@@ -1,0 +1,10 @@
+chess==1.11.2
+glfw==2.11.0
+mujoco==4.0.0
+mujoco-core==4.0.0
+mujoco-studio==4.0.0
+numpy==2.5.4
+PyOpenGL==3.1.10
+PyYAML==6.0.3
+scipy==1.18.1
+websockets==17.4
