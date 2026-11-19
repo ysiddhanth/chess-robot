@@ -23,6 +23,7 @@ def limit(vector, max_norm):
     return vector if norm <= max_norm else vector * max_norm / norm
 
 
+# UNUSED
 def controller(q, T_goal, arm):
     """Joint speeds that move the TCP from where it is (joint angles q) towards T_goal."""
     error = kin.pose_error(kin.forward_kinematics(q, arm), T_goal)
@@ -46,7 +47,12 @@ def vertical_joint_speeds(q, tcp_velocity, arm):
     pan, lift, elbow, wrist_3 = kin.damped_pinv(J4) @ tcp_velocity
     wrist_1 = -(lift + elbow) + HOLD_GAIN * (PITCH_SUM - (q[1] + q[2] + q[3]))
     wrist_2 = HOLD_GAIN * (WRIST_2 - q[4])
-    return np.clip([pan, lift, elbow, wrist_1, wrist_2, wrist_3], -MAX_JOINT_SPEED, MAX_JOINT_SPEED)
+    
+    #return np.clip([pan, lift, elbow, wrist_1, wrist_2, wrist_3], -MAX_JOINT_SPEED, MAX_JOINT_SPEED)
+    
+    corrected_velocities = np.array([pan, lift, elbow, wrist_1, wrist_2, wrist_3])
+    if corrected_velocities.max()>MAX_JOINT_SPEED: corrected_velocities*=MAX_JOINT_SPEED/corrected_velocities.max()
+    return corrected_velocities
 
 
 class RateController:
