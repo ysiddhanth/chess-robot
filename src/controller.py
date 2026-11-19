@@ -5,11 +5,12 @@ Every simulation step:
   2. the wanted TCP velocity is that error through the controller (P or PID), capped to a safe speed
   3. the Jacobian turns this TCP velocity into joint speeds, which go to the velocity actuators
 """
+import mujoco
 import numpy as np
 
 import kinematics as kin
 
-GAIN = 2.0              # [1/s] how fast the pose error is closed
+GAIN = 100.0             # [1/s] how fast the pose error is closed
 MAX_LINEAR = 0.15       # max TCP speed [m/s]
 MAX_ANGULAR = 0.8       # max TCP turn rate [rad/s]
 MAX_JOINT_SPEED = 1.0   # [rad/s]
@@ -75,8 +76,12 @@ class PIDController:
     INTEGRAL_LIMIT = 0.05   # max |integral| of the position [m s] and orientation [rad s] error, per axis
     D_FILTER = 0.2          # 0..1, weight of the newest derivative sample
 
-    def __init__(self, dt):
+    def __init__(self, dt, kp=None, ki=None, kd=None):
+        """kp, ki, kd override the class gains (ki = kd = 0 gives P or PD control)."""
         self.dt = dt
+        self.KP = self.KP if kp is None else kp
+        self.KI = self.KI if ki is None else ki
+        self.KD = self.KD if kd is None else kd
         self.reset()
 
     def reset(self):
@@ -95,6 +100,45 @@ class PIDController:
         tcp_velocity = np.concatenate([limit(linear, MAX_LINEAR if feedforward is None else 2 * MAX_LINEAR),
                                        limit(command[3:], MAX_ANGULAR)])
         return vertical_joint_speeds(q, tcp_velocity, arm)
+
+
+class FeedbackLinearization:
+    """Computed-torque control in task space. With tau = M qdd + C qd + g - (passive forces) and
+    qdd = J^-1 (a_ref + KD (v_ref - v) + KP (x_ref - x) - Jdot qd) the TCP error obeys e'' + KD e' + KP e = 0.
+    It needs torques, but the arm's actuators are velocity servos (force = kv * (ctrl - joint speed)), so the torque is
+    sent as ctrl = joint speed + torque / kv. Unlike the controllers above it needs the simulation (m, d) and controls the
+    full 6-D pose (no vertical-hold constraint); it is not in CONTROLLERS because its constructor takes more than dt."""
+    KP = 25600.0            # [1/s^2]
+    KD = 320.0              # [1/s]
+    KV = np.array([400, 400, 400, 100, 100, 100.0])       # actuator gains from base_robot.load
+
+    def __init__(self, m, d, arm, kp=None, kd=None):
+        self.m, self.d = m, d
+        self.kp = self.KP if kp is None else kp
+        self.kd = self.KD if kd is None else kd
+        joint = m.actuator_trnid[:, 0][:12]
+        arm_index = [i for i in range(12) if m.actuator(i).name.startswith(arm)]
+        self.dof = m.jnt_dofadr[joint][arm_index]
+        self.dt = m.opt.timestep
+
+    def reset(self):
+        pass
+
+    def __call__(self, q, T_goal, arm, feedforward=None, acceleration=None):
+        m, d, dof = self.m, self.d, self.dof
+        qd = d.qvel[dof]
+        J = kin.jacobian(q, arm)
+        h = 1e-4
+        Jdot_qd = (kin.jacobian(q + qd * h, arm) - J) @ qd / h         # d/dt(J) qd
+        error = kin.pose_error(kin.forward_kinematics(q, arm), T_goal)
+        v_ref = np.zeros(6) if feedforward is None else np.concatenate([feedforward, np.zeros(3)])
+        a_ref = np.zeros(6) if acceleration is None else np.concatenate([acceleration, np.zeros(3)])
+        a_cmd = a_ref + self.kd * (v_ref - J @ qd) + self.kp * error
+        qdd = kin.damped_pinv(J, damping=0.01) @ (a_cmd - Jdot_qd)
+        M = np.zeros((m.nv, m.nv))
+        mujoco.mj_fullM(m, d, M)
+        tau = M[np.ix_(dof, dof)] @ qdd + d.qfrc_bias[dof] - d.qfrc_passive[dof]
+        return qd + tau / self.KV
 
 
 CONTROLLERS = {"rate": RateController, "pid": PIDController}

@@ -167,17 +167,24 @@ On each timestep, it reads the measured joint angles, computes the pose error $e
 desired TCP velocity $u$. Then, using the damped Jacobian pseudoinverse, it obtains the joint valocities. The
 joint velocities are clamped to the specified limits.
 
-We implemented two different controllers. The first is a propoerional controller:
-\begin{equation}
-u = K_P\,e + \dot p_{ref},\qquad K_P=2\ \text{s}^{-1},
-\end{equation}
-under which the error decays like $e^{-K_P t}$. We add the term $\dot p_{ref}$ to ensure thsat the TCP does not lag behind a moving reference point.
-The second is a PID controller,
+We implemented two different controllers. The first is a PID controller:
 \begin{equation}
 u = K_P\,e + K_I\!\int e\,dt + K_D\,\dot e + \dot p_{ref},
 \end{equation}
-with $K_P=2$, $K_I=0.5$ and $K_D=0.05$. The integral term is clamped to $\pm0.05$ on each axis to avoid windup, and the
-derivative is low-pass filtered.
+with $K_P=100$, $K_I=25$ and $K_D=2.5$. The integral term is clamped to $\pm0.05$ on each axis to avoid windup, and the
+derivative is low-pass filtered. We can set $K_I$ and $K_D$ to zero to obtain P and PD controllers as well.
+
+The term $\dot p_{ref}$ is the velocity of the reference trajectory at the current time.
+
+
+Our second controller is a computed-torque controller, which uses the
+dynamics of the arm to cancel its nonlinearity. With joint-space dynamics $M(q)\ddot q + C(q,\dot q)\dot q + G = \tau$, we choose
+\begin{align}
+\ddot q &= J^{\dagger}\left(\ddot p_{ref} + K_D(\dot p_{ref} - J\dot q) + K_P\,e - \dot J\dot q\right),\\
+\tau &= M(q)\,\ddot q + C(q,\dot q) \cot q + G,
+\end{align}
+so that the TCP error obeys the linear equation $\ddot e + K_D\dot e + K_P e = 0$. Since our joint actuators are velocity servos
+(force $= k_v(\text{ctrl} - \dot q)$), the torque is applied by commanding $\text{ctrl} = \dot q + \tau/k_v$. We use $K_P = 25600$ and $K_D = 320$.
 
 % \textbf{Keeping the gripper vertical.} The gripper must point straight down to grasp a piece. When shoulder lift, elbow and
 % wrist 1 sum to $-\pi/2$ and wrist 2 is at $-\pi/2$, the tool points down, and wrist 3 only turns the gripper about the vertical.
@@ -250,7 +257,28 @@ We use the open-source chess engine Stockfish to determine the move to be played
 
 \section{Experiment: Choice of Controller}
 
-[TBA]
+We compare P, PD, PID and feedback linearization controllers on the same trajectory, at 500~Hz. At each time step we measure the distance between the reference and actual TCP positions and report
+the mean, RMS and maximum of this error over the run. We also report the mean tilt of the gripper (we want this to be close to zero so that the payload does not fall out). The results are given in Table \ref{tab:controllers}.
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{lrrrr}
+\toprule
+Controller & Mean & RMS & Max & Tilt ($^\circ$) \\
+\midrule
+P ($K_P=100$)                     & 0.07 & 0.07 & 0.15 & 0.030 \\
+PD ($K_D=2.5$)                    & 0.07 & 0.07 & 0.15 & 0.030 \\
+PID ($K_I=25$, $K_D=2.5$)         & 0.06 & 0.06 & 0.14 & 0.030 \\
+Feedback linearization            & 0.03 & 0.04 & 0.15 & 0.124 \\
+\midrule
+\end{tabular}
+\caption{TCP tracking error (mm) for various controllers}
+\label{tab:controllers}
+\end{table}
+
+For our simulations we use the PID controller since it gives relatively low tracking error,
+without having high gripper tilt.
 
 \section{Conclusions}
 
