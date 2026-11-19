@@ -37,7 +37,7 @@ class BoardProps:
     piece_height: dict = field(default_factory=lambda: dict(PIECE_HEIGHT))
     slots: int = 16                         # storage slots per arm, in a 4 x 4 grid (an arm captures at most 15 pieces)
     slots_start: tuple = (0.45, 0.24)       # |x|, |y| of the first slot (x: column nearest the board, the board frame ends at 0.36)
-    slots_pitch: tuple = (0.065, 0.65)       # x pitch is wider than the squares: open fingers spread along x
+    slots_pitch: tuple = (0.065, 0.065)       # x pitch is wider than the squares: open fingers spread along x
 
     @property
     def top(self):
