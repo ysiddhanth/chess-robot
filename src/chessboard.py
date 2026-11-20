@@ -37,7 +37,7 @@ class BoardProps:
     piece_height: dict = field(default_factory=lambda: dict(PIECE_HEIGHT))
     slots: int = 16                         # storage slots per arm, in a 4 x 4 grid (an arm captures at most 15 pieces)
     slots_start: tuple = (0.45, 0.24)       # |x|, |y| of the first slot (x: column nearest the board, the board frame ends at 0.36)
-    slots_pitch: tuple = (0.065, 0.065)       # x pitch is wider than the squares: open fingers spread along x
+    slots_pitch: tuple = (0.07, 0.07)       # x pitch is wider than the squares: open fingers spread along x
 
     @property
     def top(self):
@@ -105,7 +105,7 @@ class Chessboard:
             row, col = divmod(position.slot, 4)
             sign = 1 if position.arm == WHITE_ARM else -1        # the black side is the white side turned 180 deg
             return np.array([-sign * (p.slots_start[0] + col * p.slots_pitch[0]),
-                             sign * (p.slots_start[1] + row * p.slots_pitch[1]), p.table_height])
+                             sign * (p.slots_start[1] + row * p.slots_pitch[1]), p.top])
         raise TypeError(f"expected Board or Table, got {position!r}")
 
     def surface_height(self, position):
@@ -170,6 +170,7 @@ class Chessboard:
         p = self.props
         out = [Obstacle(*self.observed_xy(Board(*pos)), p.top + p.piece_height[kind])
                for pos, kind in self.models.items()]
-        out += [Obstacle(*self.position_centre(slot)[:2], p.table_height + p.piece_height[kind])
+        out += [Obstacle(*self.position_centre(slot)[:2], p.top + p.piece_height[kind])
                 for slot, kind in self.stored.items() if slot not in exclude]
+        print(len(out), "obstacles")
         return out

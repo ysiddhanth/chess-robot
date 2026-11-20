@@ -17,9 +17,9 @@ from path_planning import MAX_ACCEL, MAX_SPEED
 GRASP_DEPTH = 0.005          # how far below the top of the piece the TCP goes when grasping [m]
 PLACE_MARGIN = 0.03        # the piece is let go this far above its surface instead of being pressed onto it [m]
 CLEARANCE = 0.08           # gap between the bottom of the held piece and the top of the tallest piece at the planner's ceiling [m]
-PIECE_CLEARANCE = 0.069    # sideways distance the TCP keeps from the centre of a piece it passes at a height where they could touch:
+PIECE_CLEARANCE = 0.065    # sideways distance the TCP keeps from the centre of a piece it passes at a height where they could touch:
                            # each piece is an enlarged hitbox, wider than the pieces and the gripper need [m]
-HEIGHT_MARGIN = 0.01       # gap kept between the bottom of the carried piece and the top of a piece it passes over [m]
+HEIGHT_MARGIN = 0.04       # gap kept between the bottom of the carried piece and the top of a piece it passes over [m]
 
 
 @dataclass

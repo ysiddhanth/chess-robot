@@ -43,64 +43,64 @@
     <visual name="table_top_visual">
       <origin rpy="0 0 0" xyz="0 0 0.73" />
       <geometry>
-        <box size="1.4 0.9 0.04" />
+        <box size="1.68 1.08 0.04" />
       </geometry>
       <material name="table_top_mat" />
     </visual>
     <collision name="table_top_collision">
       <origin rpy="0 0 0" xyz="0 0 0.73" />
       <geometry>
-        <box size="1.4 0.9 0.04" />
+        <box size="1.68 1.08 0.04" />
       </geometry>
     </collision>
     <visual name="table_leg_fl_visual">
-      <origin rpy="0 0 0" xyz="0.6399999999999999 0.39 0.355" />
+      <origin rpy="0 0 0" xyz="0.768 0.468 0.355" />
       <geometry>
         <box size="0.06 0.06 0.71" />
       </geometry>
       <material name="table_leg_mat" />
     </visual>
     <collision name="table_leg_fl_collision">
-      <origin rpy="0 0 0" xyz="0.6399999999999999 0.39 0.355" />
+      <origin rpy="0 0 0" xyz="0.768 0.468 0.355" />
       <geometry>
         <box size="0.06 0.06 0.71" />
       </geometry>
     </collision>
     <visual name="table_leg_fr_visual">
-      <origin rpy="0 0 0" xyz="0.6399999999999999 -0.39 0.355" />
+      <origin rpy="0 0 0" xyz="0.768 -0.468 0.355" />
       <geometry>
         <box size="0.06 0.06 0.71" />
       </geometry>
       <material name="table_leg_mat" />
     </visual>
     <collision name="table_leg_fr_collision">
-      <origin rpy="0 0 0" xyz="0.6399999999999999 -0.39 0.355" />
+      <origin rpy="0 0 0" xyz="0.768 -0.468 0.355" />
       <geometry>
         <box size="0.06 0.06 0.71" />
       </geometry>
     </collision>
     <visual name="table_leg_rl_visual">
-      <origin rpy="0 0 0" xyz="-0.6399999999999999 0.39 0.355" />
+      <origin rpy="0 0 0" xyz="-0.768 0.468 0.355" />
       <geometry>
         <box size="0.06 0.06 0.71" />
       </geometry>
       <material name="table_leg_mat" />
     </visual>
     <collision name="table_leg_rl_collision">
-      <origin rpy="0 0 0" xyz="-0.6399999999999999 0.39 0.355" />
+      <origin rpy="0 0 0" xyz="-0.768 0.468 0.355" />
       <geometry>
         <box size="0.06 0.06 0.71" />
       </geometry>
     </collision>
     <visual name="table_leg_rr_visual">
-      <origin rpy="0 0 0" xyz="-0.6399999999999999 -0.39 0.355" />
+      <origin rpy="0 0 0" xyz="-0.768 -0.468 0.355" />
       <geometry>
         <box size="0.06 0.06 0.71" />
       </geometry>
       <material name="table_leg_mat" />
     </visual>
     <collision name="table_leg_rr_collision">
-      <origin rpy="0 0 0" xyz="-0.6399999999999999 -0.39 0.355" />
+      <origin rpy="0 0 0" xyz="-0.768 -0.468 0.355" />
       <geometry>
         <box size="0.06 0.06 0.71" />
       </geometry>
