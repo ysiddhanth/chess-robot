@@ -91,7 +91,7 @@ Joint & $a$ & $d$ & $\alpha$ \\
 \label{tab:limits}
 \begin{tabular}{l c c c}
 \toprule
-Joint & Angle (m) & Speed (m/s) & Effort (Nm) \\
+Joint & Angle (rad) & Speed (rad/s) & Effort (Nm) \\
 \midrule
 1 & $\pm 2\pi$ & $\pi$ & 150 \\
 2 & $\pm 2\pi$ & $\pi$ & 150 \\
@@ -127,7 +127,7 @@ The Tool Center Point (TCP) of the gripper is located $0.156\ m$ along the $z_6$
 axis from the last link. We compute the tool center point as:
 
 $$
-T_{tcp} = T_6^0 T_z(0.156)
+T_{tcp} = T_6^0 (0.156 \hat k)
 $$
 
 \subsection{Inverse Kinematics}
@@ -164,27 +164,29 @@ and a rotational component which measures angle between the the goal axis and th
 
 Our controller runs at a frequency of 500 Hz and computes the joint velocites required to reduce pose error.
 On each timestep, it reads the measured joint angles, computes the pose error $e$, and uses it to compute the
-desired TCP velocity $u$. Then, using the damped Jacobian pseudoinverse, it obtains the joint valocities. The
+desired TCP velocity $u$. Then, using the damped Jacobian pseudoinverse, it obtains the joint velocities. The
 joint velocities are clamped to the specified limits.
 
 We implemented two different controllers. The first is a PID controller:
 \begin{equation}
-u = K_P\,e + K_I\!\int e\,dt + K_D\,\dot e + \dot p_{ref},
+u = K_P\,e + K_I\!\int e\,dt + K_D\,\dot e,
 \end{equation}
-with $K_P=100$, $K_I=25$ and $K_D=2.5$. The integral term is clamped to $\pm0.05$ on each axis to avoid windup, and the
-derivative is low-pass filtered. We can set $K_I$ and $K_D$ to zero to obtain P and PD controllers as well.
+The integral term is clamped to $\pm0.05$ on each axis to avoid windup, and we add low-pass filtering to the derivate term.
+Setting $K_D=0$ gives a PI controller, and also setting $K_I=0$ gives a P controller. The TCP speed is capped at $0.3$~m/s.
 
-The term $\dot p_{ref}$ is the velocity of the reference trajectory at the current time.
+We choose the gains for the controller using a grid search over $K_P$,
+$K_I$ and $K_D$. We pick the values with the lowest tracking error.
+We obtain the optimal gains as: $K_P = 150, K_I = 150, K_D = 0.19$.
 
 
 Our second controller is a computed-torque controller, which uses the
 dynamics of the arm to cancel its nonlinearity. With joint-space dynamics $M(q)\ddot q + C(q,\dot q)\dot q + G = \tau$, we choose
 \begin{align}
-\ddot q &= J^{\dagger}\left(\ddot p_{ref} + K_D(\dot p_{ref} - J\dot q) + K_P\,e - \dot J\dot q\right),\\
-\tau &= M(q)\,\ddot q + C(q,\dot q) \cot q + G,
+\ddot q &= J^{\dagger}\left(K_P\,e - K_D J\dot q - \dot J\dot q\right),\\
+\tau &= M(q)\,\ddot q + C(q,\dot q) \dot q + G,
 \end{align}
-so that the TCP error obeys the linear equation $\ddot e + K_D\dot e + K_P e = 0$. Since our joint actuators are velocity servos
-(force $= k_v(\text{ctrl} - \dot q)$), the torque is applied by commanding $\text{ctrl} = \dot q + \tau/k_v$. We use $K_P = 25600$ and $K_D = 320$.
+so that the TCP error obeys the linear equation $\ddot e + K_D\dot e + K_P e = 0$.
+We obtain the parameters with minimum tracking error using a grid search as: $K_P = 25600$ and $K_D = 320$.
 
 % \textbf{Keeping the gripper vertical.} The gripper must point straight down to grasp a piece. When shoulder lift, elbow and
 % wrist 1 sum to $-\pi/2$ and wrist 2 is at $-\pi/2$, the tool points down, and wrist 3 only turns the gripper about the vertical.
@@ -257,34 +259,40 @@ We use the open-source chess engine Stockfish to determine the move to be played
 
 \section{Experiment: Choice of Controller}
 
-We compare P, PD, PID and feedback linearization controllers on the same trajectory, at 500~Hz. At each time step we measure the distance between the reference and actual TCP positions and report
-the mean, RMS and maximum of this error over the run. We also report the mean tilt of the gripper (we want this to be close to zero so that the payload does not fall out). The results are given in Table \ref{tab:controllers}.
+We compare P, PI, PID and feedback linearization controllers on the same trajectory, at 500~Hz.
+
+We measure the mean, RMS and maximum tracking error over the run. We also report the mean tilt of the gripper (we want this to be close to zero so that the payload does not fall out).
+Finally, we report the RMS and maximum jerk of the TCP. The results are given in Table \ref{tab:controllers}.
 
 \begin{table}[h]
 \centering
 \small
-\begin{tabular}{lrrrr}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lrrrrrr}
 \toprule
-Controller & Mean & RMS & Max & Tilt ($^\circ$) \\
+Controller & Mean & RMS & Max & Tilt ($^\circ$) & Jerk RMS & Jerk max \\
 \midrule
-P ($K_P=100$)                     & 0.07 & 0.07 & 0.15 & 0.030 \\
-PD ($K_D=2.5$)                    & 0.07 & 0.07 & 0.15 & 0.030 \\
-PID ($K_I=25$, $K_D=2.5$)         & 0.06 & 0.06 & 0.14 & 0.030 \\
-Feedback linearization            & 0.03 & 0.04 & 0.15 & 0.124 \\
-\midrule
-\end{tabular}
-\caption{TCP tracking error (mm) for various controllers}
+P                                          & 1.36 & 1.46 & 1.73 & 0.003 & 11.1 & 67.4 \\
+PI                                         & 0.87 & 0.93 & 1.44 & 0.002 & 11.1 & 67.4 \\
+PID                                        & 0.87 & 0.93 & 1.44 & 0.002 & 12.8 & 78.7 \\
+Feedback linearization                     & 2.50 & 2.68 & 3.20 & 0.123 & 8.0  & 39.1 \\
+\bottomrule
+\end{tabular}}
+\caption{TCP tracking error (mm), mean tilt of the gripper, and TCP jerk (m/s$^3$) for various controllers}
 \label{tab:controllers}
 \end{table}
 
-For our simulations we use the PID controller since it gives relatively low tracking error,
-without having high gripper tilt.
+The PI and PID controllers are the most accurate. Feedback linearization is about three times worse in terms of RMS error.
+but has the lowest jerk among all four controllers. The derivative term doesn't improve performance much.
+Feedback linearization also tilts the gripper by a much larger amount than the other controllers.
+
+In our simulations, we observe that the PID controller tends to drop pieces sometimes, so we use the feedback linearization controller.
 
 \section{Conclusions}
 
 We have successfully built a simulation of two UR5e arms playing full chess games. We have successfully implemented
 kinematics, feedback control, move selection, path planning, and vision-based control.
-In doing so we successfully fixed ussses such as slipping, dropping of pieces, and unwanted collisions with pieces on the board.
+In doing so we successfully fixed issues such as slipping, dropping of pieces, and unwanted collisions with pieces on the board.
 
 
 \section{Individual Contributions}

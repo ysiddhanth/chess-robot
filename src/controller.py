@@ -10,10 +10,12 @@ import numpy as np
 
 import kinematics as kin
 
+FEEDFORWARD = False        # track the moving target's velocity in follow(); False = pure feedback
 GAIN = 100.0             # [1/s] how fast the pose error is closed
-MAX_LINEAR = 0.15       # max TCP speed [m/s]
+MAX_LINEAR = 0.30       # max TCP speed [m/s]
 MAX_ANGULAR = 0.8       # max TCP turn rate [rad/s]
 MAX_JOINT_SPEED = 1.0   # [rad/s]
+JOINT_LIMIT = 2 * np.pi  # [rad] joints are kept within +-this (None = no limit)
 DONE = (0.001, 0.01)    # target reached when within 1 mm and 0.01 rad
 
 
@@ -55,6 +57,13 @@ def vertical_joint_speeds(q, tcp_velocity, arm):
     return corrected_velocities
 
 
+def free_joint_speeds(q, tcp_velocity, arm):
+    """Joint speeds for the full 6-D TCP velocity (no vertical-hold constraint), scaled to the joint speed limit."""
+    speeds = kin.damped_pinv(kin.jacobian(q, arm)) @ tcp_velocity
+    peak = np.abs(speeds).max()
+    return speeds if peak <= MAX_JOINT_SPEED else speeds * MAX_JOINT_SPEED / peak
+
+
 class RateController:
     """Proportional controller (resolved-rate): TCP velocity = GAIN * pose error. T_goal must point down.
     feedforward: optional TCP velocity [m/s] of a moving target, added so that the TCP follows it without lagging."""
@@ -76,15 +85,18 @@ class RateController:
 class PIDController:
     """PID controller on the TCP pose error: TCP velocity = KP * e + KI * integral(e) + KD * de/dt (+ feedforward).
     The integral is clamped (anti-windup) and the derivative is low-pass filtered. Call reset() when a new motion starts."""
-    KP = 2.0                # [1/s]
-    KI = 0.5                # [1/s^2]
-    KD = 0.05               # [-]
+    # gains tuned with sweep_gains.py (minimum tracking error + jerk), for the selected FEEDFORWARD mode
+    KP = 40.0 if FEEDFORWARD else 150.0      # [1/s]
+    KI = 40.0 if FEEDFORWARD else 150.0      # [1/s^2]
+    KD = 0.05 if FEEDFORWARD else 0.1875     # [-]
     INTEGRAL_LIMIT = 0.05   # max |integral| of the position [m s] and orientation [rad s] error, per axis
     D_FILTER = 0.2          # 0..1, weight of the newest derivative sample
 
-    def __init__(self, dt, kp=None, ki=None, kd=None):
-        """kp, ki, kd override the class gains (ki = kd = 0 gives P or PD control)."""
+    def __init__(self, dt, kp=None, ki=None, kd=None, vertical=True):
+        """kp, ki, kd override the class gains (ki = kd = 0 gives P or PD control). vertical=False drops the
+        vertical-tool constraint and controls the full 6-D pose."""
         self.dt = dt
+        self.vertical = vertical
         self.KP = self.KP if kp is None else kp
         self.KI = self.KI if ki is None else ki
         self.KD = self.KD if kd is None else kd
@@ -105,7 +117,7 @@ class PIDController:
         linear = command[:3] if feedforward is None else command[:3] + feedforward
         tcp_velocity = np.concatenate([limit(linear, MAX_LINEAR if feedforward is None else 2 * MAX_LINEAR),
                                        limit(command[3:], MAX_ANGULAR)])
-        return vertical_joint_speeds(q, tcp_velocity, arm)
+        return (vertical_joint_speeds if self.vertical else free_joint_speeds)(q, tcp_velocity, arm)
 
 
 class FeedbackLinearization:
@@ -114,14 +126,15 @@ class FeedbackLinearization:
     It needs torques, but the arm's actuators are velocity servos (force = kv * (ctrl - joint speed)), so the torque is
     sent as ctrl = joint speed + torque / kv. Unlike the controllers above it needs the simulation (m, d) and controls the
     full 6-D pose (no vertical-hold constraint); it is not in CONTROLLERS because its constructor takes more than dt."""
-    KP = 25600.0            # [1/s^2]
-    KD = 320.0              # [1/s]
+    KP = np.array([25600.0] * 3 + [25600.0] * 3)     # [1/s^2] per task axis: x, y, z, then rotation about x, y, z
+    KD = 2 * np.sqrt(KP)                              # [1/s] critically damped (320 for 25600)
     KV = np.array([400, 400, 400, 100, 100, 100.0])       # actuator gains from base_robot.load
 
     def __init__(self, m, d, arm, kp=None, kd=None):
+        """kp, kd: a number, or 6 values (x, y, z, rot x, rot y, rot z). kd defaults to critical damping, 2 sqrt(kp)."""
         self.m, self.d = m, d
-        self.kp = self.KP if kp is None else kp
-        self.kd = self.KD if kd is None else kd
+        self.kp = self.KP if kp is None else np.broadcast_to(np.asarray(kp, dtype=float), 6)
+        self.kd = 2 * np.sqrt(self.kp) if kd is None else np.broadcast_to(np.asarray(kd, dtype=float), 6)
         joint = m.actuator_trnid[:, 0][:12]
         arm_index = [i for i in range(12) if m.actuator(i).name.startswith(arm)]
         self.dof = m.jnt_dofadr[joint][arm_index]
@@ -147,13 +160,34 @@ class FeedbackLinearization:
         return qd + tau / self.KV
 
 
-CONTROLLERS = {"rate": RateController, "pid": PIDController}
-CONTROLLER = "pid"          # which controller the arms use: edit this to swap ("rate" or "pid")
+CONTROLLER = "fl"          # which controller the arms use: "rate", "pid" or "fl"
+VERTICAL = False
 
 
-def new_controller(dt):
-    """A fresh instance of the selected controller, for a time step of dt seconds."""
-    return CONTROLLERS[CONTROLLER](dt)
+class JointLimited:
+    """Wraps a controller and keeps every joint inside +-JOINT_LIMIT: a joint at (or past) a limit may only move back
+    inside, and the command is capped so that the joint cannot cross it within one time step."""
+
+    def __init__(self, controller, dt):
+        self.controller, self.dt = controller, dt
+
+    def reset(self):
+        self.controller.reset()
+
+    def __call__(self, q, *args, **kwargs):
+        speeds = np.asarray(self.controller(q, *args, **kwargs), dtype=float)
+        return np.clip(speeds, (-JOINT_LIMIT - q) / self.dt, (JOINT_LIMIT - q) / self.dt)
+
+
+def new_controller(m, d, arm):
+    """A fresh instance of the selected controller for the given simulation (m, d) and arm prefix (e.g. "white_")."""
+    if CONTROLLER == "fl":
+        controller = FeedbackLinearization(m, d, arm)
+    elif CONTROLLER == "pid":
+        controller = PIDController(m.opt.timestep, vertical=VERTICAL)
+    else:
+        controller = RateController(m.opt.timestep)
+    return JointLimited(controller, m.opt.timestep) if JOINT_LIMIT else controller
 
 
 def reached(q, T_goal, arm):

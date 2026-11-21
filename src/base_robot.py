@@ -11,7 +11,7 @@ import mujoco.viewer
 import numpy as np
 
 import kinematics as kin
-from controller import new_controller, reached
+from controller import FEEDFORWARD, new_controller, reached
 from kinematics import ARMS, HOME, JOINTS
 from path_planning import MAX_ACCEL, MAX_SPEED, Space, plan_path
 
@@ -111,7 +111,7 @@ def load_scene():
 class BaseRobot:
     GRIPPER_OPEN = 0.6         # commanded left knuckle angle [rad] when "open": 0 = wide open (pads 85 mm apart), 0.8 = closed; 0.3 leaves the pads about 56 mm apart, 0.4 about 45 mm, 0.5 about 35 mm. The widest piece at the height the fingers pass it is the knight (44 mm across), so 0.4 leaves it under a millimetre on each side
     GRIPPER_FULL = 0.8        # left knuckle angle [rad] with the gripper fully closed (joint limit)
-    SYNC_EVERY = 10            # update the viewer every this many simulation steps (1 = every step, slower)
+    SYNC_EVERY = 5            # update the viewer every this many simulation steps (1 = every step, slower)
     CLOSE_SPEED = 0.5          # how fast the commanded knuckle angle ramps up when closing [rad/s]
     GRIP_FORCE = 15.0          # close until each finger presses on the piece with at least this force [N]
     GRIPPER_TIME = 1.5         # time allowed for the gripper to open [s]
@@ -125,11 +125,14 @@ class BaseRobot:
         self.ours = [i for i in range(12) if m.actuator(i).name.startswith(self.arm)]
         self.gripper = m.actuator(self.arm + "gripper").id
         self._steps = 0
+        self._hold = None          # TCP pose to hold during gripper actions
         self.on_sync = None        # optional function called after every viewer update (e.g. to redraw the camera window)
-        self.control = new_controller(m.opt.timestep)    # see controller.CONTROLLER
+        self.control = new_controller(m, d, self.arm)    # see controller.CONTROLLER
         self.yaw = 0.0         # gripper turn about the vertical used by the motions below
 
     def step(self):
+        if self._hold is not None:          # keep the arm where it is (e.g. while the gripper opens)
+            self.d.ctrl[self.ours] = self.control(self.joints(), self._hold, self.arm)
         mujoco.mj_step(self.m, self.d)
         self._steps += 1
         if self._steps % self.SYNC_EVERY == 0:      # redrawing is the slow part: do it only every few steps
@@ -180,7 +183,8 @@ class BaseRobot:
                 raise RuntimeError("could not follow the path")
             xyz, velocity = trajectory.at(self.d.time - start)
             self.d.ctrl[:12] = 0
-            self.d.ctrl[self.ours] = self.control(self.joints(), gripper_pose(xyz, self.yaw), self.arm, velocity)
+            self.d.ctrl[self.ours] = self.control(self.joints(), gripper_pose(xyz, self.yaw), self.arm,
+                                                       velocity if FEEDFORWARD else None)
             self.step()
         self.move_to(trajectory.at(trajectory.duration)[0])       # settle on the end point
 
@@ -210,7 +214,16 @@ class BaseRobot:
         return forces
 
     def set_gripper(self, closed):
-        """Open the gripper, or close until fingers press on the piece with GRIP_FORCE"""
+        """Open the gripper, or close until fingers press on the piece with GRIP_FORCE. The arm holds its pose meanwhile."""
+        self._hold = kin.forward_kinematics(self.joints(), self.arm)
+        self.control.reset()
+        try:
+            self._set_gripper(closed)
+        finally:
+            self._hold = None
+            self.d.ctrl[self.ours] = 0
+
+    def _set_gripper(self, closed):
         if not closed:
             self.d.ctrl[self.gripper] = self.GRIPPER_OPEN
             end = self.d.time + self.GRIPPER_TIME
