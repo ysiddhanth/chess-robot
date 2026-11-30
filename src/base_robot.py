@@ -19,6 +19,7 @@ URDF = "chess_robot.urdf"
 GRIP_FRICTION = [1.0, 0.02, 0.001]    # sliding, torsional, rolling friction of the finger and piece surfaces (default: 1, 0.005, 0.0001)
 GRIP_SOLREF = [0.005, 1]              # contact stiffness [time constant, damping ratio] of the finger and piece surfaces: stiffer than the default [0.02, 1], so a light piece cannot sway in the grip
 PIECES = ("pawn", "rook", "knight", "bishop", "queen", "king")
+
 # link pairs whose meshes overlap by design (so contacts between them are ignored)
 OVERLAPS = [("base_link_inertia", "shoulder_link"), ("wrist_3_link", "robotiq_85_base_link"),
             ("robotiq_85_left_finger_tip_link", "robotiq_85_left_inner_knuckle_link"),
@@ -34,6 +35,7 @@ def load(grippers=False):
             name = g.parent.name
             if ("robotiq_85_" in name and "finger" in name) or name.split("_")[1:2] in [[p] for p in PIECES]:
                 g.condim, g.friction[:], g.solref[:] = 4, GRIP_FRICTION, GRIP_SOLREF    # a contact uses the larger friction of its two geoms
+
     for arm in ARMS:
         for b in spec.bodies:
             if b.name.startswith(arm) and "link" in b.name:    # arm + gripper links, not the chess pieces
@@ -41,6 +43,8 @@ def load(grippers=False):
         for a, b in OVERLAPS:
             e = spec.add_exclude()
             e.bodyname1, e.bodyname2 = arm + a, arm + b
+
+        
         for k, joint in enumerate(JOINTS):        # velocity actuator: force = kv * (ctrl - joint speed)
             kv, force = (400, 150) if k < 3 else (100, 28)        # UR5e torque limits [N m]
             act = spec.add_actuator()
@@ -50,6 +54,7 @@ def load(grippers=False):
             act.gainprm[0], act.biasprm[2] = kv, -kv
             act.forcelimited = mujoco.mjtLimited.mjLIMITED_TRUE
             act.forcerange = [-force, force]
+
     if grippers:                                  # after the arm actuators, so their indices stay 0..11
         for arm in ARMS:                          # position actuator on the left knuckle (the mimic joints follow): ctrl 0 = open, 0.8 = closed
             act = spec.add_actuator()
@@ -59,10 +64,11 @@ def load(grippers=False):
             act.gainprm[0], act.biasprm[1] = 20, -20
             act.forcelimited = mujoco.mjtLimited.mjLIMITED_TRUE
             act.forcerange = [-20, 20]
-        
-    for j in spec.joints:                         # gripper fingers: a little damping and a spring that keeps them open
+
+    for j in spec.joints:
         if "robotiq_85_" in j.name:
             j.armature, j.damping[0], j.stiffness[0] = 0.005, 0.1, 1.0
+    
     spec.body("top_camera_link").add_camera(name="top_view", quat=[0, 1, 0, 0], fovy=45, resolution=[640, 640])
     spec.visual.headlight.ambient[:], spec.visual.headlight.diffuse[:] = 0.45, 0.15    # brighter scene
     light = spec.worldbody.add_light(pos=[0, 0, 3], dir=[0, 0, -1])
@@ -75,6 +81,8 @@ def load(grippers=False):
 
 
 GRIPPER_START = 0.6     # left knuckle angle [rad] the fingers are parked at (0.8 = closed, 0.5 ~ 35 mm between the pads)
+MIN_REACH, MAX_REACH = 0.20, 0.86    # horizontal distance from an arm's base that its downward pointing TCP can work at [m]
+GRIPPER_DOWN = [0, 1, 0, 0]          # TCP orientation quaternion [w, x, y, z]: gripper pointing down, fingers opening along world x
 
 def park(m, d, qadr, dadr, home):
     """Put the arms at HOME, hold them for 2 s, and stop if they are not still and clear of everything."""
@@ -87,10 +95,6 @@ def park(m, d, qadr, dadr, home):
     touching = any(is_arm(c.geom1) or is_arm(c.geom2) for c in d.contact[:d.ncon])
     if touching or np.abs(d.qvel[dadr]).max() > 0.01 or np.abs(d.qpos[qadr] - home).max() > 0.01:
         raise RuntimeError("arms are not in a safe, settled pose")
-
-MIN_REACH, MAX_REACH = 0.20, 0.86    # horizontal distance from an arm's base that its downward pointing TCP can work at [m]
-GRIPPER_DOWN = [0, 1, 0, 0]          # TCP orientation quaternion [w, x, y, z]: gripper pointing down, fingers opening along world x
-
 
 def gripper_pose(xyz, yaw=0.0):
     """Pose of the TCP at xyz, pointing down, with the finger axis turned by yaw about the vertical (0 = along x)."""
@@ -110,8 +114,8 @@ def load_scene():
 
 class BaseRobot:
     GRIPPER_OPEN = 0.6         # commanded left knuckle angle [rad] when "open": 0 = wide open (pads 85 mm apart), 0.8 = closed; 0.3 leaves the pads about 56 mm apart, 0.4 about 45 mm, 0.5 about 35 mm. The widest piece at the height the fingers pass it is the knight (44 mm across), so 0.4 leaves it under a millimetre on each side
-    GRIPPER_FULL = 0.8        # left knuckle angle [rad] with the gripper fully closed (joint limit)
-    SYNC_EVERY = 5            # update the viewer every this many simulation steps (1 = every step, slower)
+    GRIPPER_FULL = 0.8         # left knuckle angle [rad] with the gripper fully closed (joint limit)
+    SYNC_EVERY = 5             # update the viewer every this many simulation steps (1 = every step, slower)
     CLOSE_SPEED = 0.5          # how fast the commanded knuckle angle ramps up when closing [rad/s]
     GRIP_FORCE = 15.0          # close until each finger presses on the piece with at least this force [N]
     GRIPPER_TIME = 1.5         # time allowed for the gripper to open [s]
