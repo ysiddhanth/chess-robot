@@ -11,8 +11,8 @@
 \renewcommand{\familydefault}{\sfdefault}
 \usepackage{beramono}
 
-\setlength{\parskip}{3pt}
-\setlength{\parindent}{0pt}
+% \setlength{\parskip}{3pt}
+% \setlength{\parindent}{0pt}
 \sloppy
 
 \newcommand{\todo}[1]{\textcolor{red}{\textbf{[#1]}}}
@@ -53,6 +53,16 @@ Figure \ref{fig:game} provides a visualization of what the environment looks lik
 We support several types of chess moves, such as captures, \textit{en passant}, castling, and promotions. We move captured pieces to 
 an area outside the chessboard. The simulation requires solving several subproblems such as forward and inverse kinematics,
 joint control, path planning, move selection, and piece location using the camera.
+
+\subsection{Assumptions}
+
+We make the following assumptions in our simulation:
+\begin{enumerate}
+    \item The chessboard and camera remain stationary throughout the game.
+    \item The dimensions and shapes of all chess pieces are known.
+    \item The robot arms have accurate kinematic and dynamic models.
+    \item The robot arms move one-by-one. Both arms won't be over the board at the same time.
+\end{enumerate}
 
 \section{Methodology}
 
@@ -293,6 +303,15 @@ but it has the lowest jerk among all four controllers. The derivative term doesn
 Feedback linearization also tilts the gripper by a much larger amount than the other controllers.
 
 In our simulations, we observe that the PID controller tends to drop pieces sometimes, so we use the feedback linearization controller.
+
+\section{Limitations}
+
+Our system has the following limitations:
+\begin{enumerate}
+    \item The system is tested only in simulation and has not been validated on physical robots.
+    \item The perception pipeline requires a depth camera, which is more expensive compared to a regular camera.
+    \item The planner uses simplified models of the arm and chess pieces for collision checking, which may fail at times.
+\end{enumerate}
 
 \section{Conclusions}
 
